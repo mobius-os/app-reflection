@@ -1,11 +1,12 @@
-// Reflection: each run's report (with its chat, where the agent asks before
-// fixing anything), the friction backlog, and when and with which agent it runs.
+// Reflection: each run's report (with its chat), the friction backlog and the
+// weekly proposals chat where the owner approves fixes, and when and with
+// which agent it runs.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { ArrowLeft, Chat, ChevronRight, Lightbulb, Play, Reload } from '@openai/apps-sdk-ui/components/Icon'
-import { backlogSections, createOlderReports, frictionRows, isRunChat, reportHeadline } from './friction.js'
-import { dailyCron, scheduleTime } from './schedule.js'
+import { backlogSections, createOlderReports, frictionRows, isProposalsChat, isRunChat, reportHeadline } from './friction.js'
+import { DAYS, scheduleSlot, slotLabel, weeklyCron } from './schedule.js'
 
 // Shapes follow the shared app-component catalog (mobius-ui:* labels).
 const CSS = `
@@ -44,12 +45,13 @@ const CSS = `
   .rf-text { margin: 0; font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
   .rf-note { margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
   .rf-tag { padding: 2px 9px; border-radius: 999px; font-weight: 650; border: 1px solid var(--border); }
-  .rf-tag.is-accent { color: var(--accent); border-color: var(--accent); }
+  .rf-tag.is-accent { color: var(--text); border-color: var(--accent); }
   .rf-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 -10px -8px; }
   .rf-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
   .rf-section { margin: 0 0 26px; }
   .rf-section h2 { margin: 0 0 10px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
   .rf-quiet { margin: 0; padding: 4px 2px; font-size: 14px; color: var(--muted); }
+  .rf-proposals { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; }
   .rf-report-error { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
   .ma-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 8px;
     min-height: 50dvh; max-width: 440px; margin: 0 auto; padding: 32px 24px; color: var(--muted); }
@@ -66,7 +68,7 @@ const CSS = `
   .ma-btn:disabled { opacity: .5; cursor: default; transform: none; }
   .ma-btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
   .ma-btn-secondary { background: var(--surface-2, var(--surface)); }
-  .ma-btn-ghost { background: transparent; border-color: transparent; color: var(--accent); padding: 10px; }
+  .ma-btn-ghost { background: transparent; border-color: transparent; color: var(--text); padding: 10px; }
   .ma-btn-ghost:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
   .ma-btn:focus-visible, .ma-card:focus-visible, .ma-seg-btn:focus-visible, .ma-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .ma-input { box-sizing: border-box; width: 100%; min-height: 44px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
@@ -93,6 +95,16 @@ const OUTCOME_LABELS = {
   joined: 'Same cause as another',
   explained: 'Explained',
 }
+// A proposal's latest recorded stage, shown in place of "Proposed".
+const STAGE_LABELS = {
+  revised: 'Proposal revised',
+  approved: 'Approved',
+  declined: 'Declined',
+  implemented: 'Implemented',
+  activated: 'Live',
+  verified: 'Verified',
+  resolved: 'Resolved since',
+}
 const PROVIDERS = { claude: 'Claude', codex: 'Codex' }
 const TABS = [['reports', 'Reports'], ['backlog', 'Backlog'], ['settings', 'Settings']]
 
@@ -109,9 +121,17 @@ function api(token, path, options = {}) {
   })
 }
 
-// Opens a chat in the owner's workspace. App frames have an opaque origin, so
-// `*` is required for this one hop; the shell accepts it only from this frame.
+// Previews a chat read-only beside Reflection, so the owner can see where a
+// friction happened and stay here; the preview's Open chat leads to the full
+// chat, and a shell without the preview opens the full chat instead. App
+// frames have an opaque origin, so `*` is required for this one hop; the shell
+// accepts it only from this frame.
 function openChat(chatId) {
+  window.parent.postMessage({ type: 'moebius:open-chat', chatId, preview: true }, '*')
+}
+
+// The proposals chat opens in full: its card can be answered only there.
+function openFullChat(chatId) {
   window.parent.postMessage({ type: 'moebius:open-chat', chatId }, '*')
 }
 
@@ -165,7 +185,7 @@ async function reportNames(appId, token) {
   return null
 }
 
-// Runs (the chats the daily job opened) with their reports, the friction log
+// Runs (the chats the weekly job opened) with their reports, the friction log
 // joined with outcomes, and the next run time. All reload together; while a
 // run is working the view refreshes so its status and report appear.
 // A run's `report` is its text, null when it has none, or undefined while not
@@ -195,7 +215,8 @@ function useData(appId, token) {
         ? { ...chat, report: recent[index], hasReport: Boolean(recent[index]) }
         : { ...chat, ...olderReports.fields(chat.id, saved ? saved.has(`${chat.id}.md`) : null) }))
       const schedule = schedules.find((s) => s.id === Number(appId)) || null
-      setData({ runs, rows: frictionRows(friction, outcomes, runs), schedule })
+      const proposalsChat = chats.find(isProposalsChat) || null
+      setData({ runs, rows: frictionRows(friction, outcomes, runs), schedule, proposalsChat })
       setFailed(false)
     } catch {
       setFailed(true)
@@ -225,7 +246,7 @@ function useData(appId, token) {
 }
 
 function statusLine({ runs, rows, schedule }) {
-  const runTime = scheduleTime(schedule)
+  const runTime = slotLabel(scheduleSlot(schedule))
   const parts = []
   if (runs.some((run) => run.running)) parts.push('Working now')
   const waiting = rows.filter((row) => !row.outcome).length
@@ -311,8 +332,9 @@ function Reports({ runs, rows, onOpen }) {
   if (!runs.length) {
     return (
       <Empty title="No reports yet">
-        When agents have logged friction, Reflection looks into it at the daily
-        run time and reports here, asking before it fixes anything.
+        When agents have logged friction, Reflection looks into it at the weekly
+        run and reports here. It then brings the fixes it proposes
+        to you in a chat, and makes only the ones you approve.
       </Empty>
     )
   }
@@ -339,7 +361,7 @@ function FrictionItem({ row, run, onOpen }) {
     <li className="ma-card rf-item">
       <p className="rf-text">{row.friction}</p>
       <div className="ma-card-sub">
-        {row.outcome && <span className="rf-tag is-accent">{OUTCOME_LABELS[row.outcome.outcome] || row.outcome.outcome}</span>}
+        {row.outcome && <span className="rf-tag is-accent">{STAGE_LABELS[row.stage] || OUTCOME_LABELS[row.outcome.outcome] || row.outcome.outcome}</span>}
         <span>{[when(row.at), PROVIDERS[row.call?.provider]].filter(Boolean).join(' · ')}</span>
       </div>
       {row.outcome?.note && <p className="rf-note">{row.outcome.note}</p>}
@@ -353,7 +375,18 @@ function FrictionItem({ row, run, onOpen }) {
   )
 }
 
-function Backlog({ runs, rows, runTime, onOpen }) {
+// Where proposals reach the owner: the weekly digest's chat, once it exists.
+function ProposalsChatLink({ chat }) {
+  if (!chat) return <p className="rf-quiet">Reflection brings these to you once a week in a Reflection proposals chat.</p>
+  return (
+    <div className="rf-proposals">
+      <button type="button" className="ma-btn ma-btn-secondary" onClick={() => openFullChat(chat.id)}><Chat /> Open proposals chat</button>
+      {chat.awaiting_owner && <span className="rf-tag is-accent">Needs your answer</span>}
+    </div>
+  )
+}
+
+function Backlog({ runs, rows, runTime, proposalsChat, onOpen }) {
   if (!rows.length) {
     return (
       <Empty title="No friction logged yet">
@@ -364,9 +397,10 @@ function Backlog({ runs, rows, runTime, onOpen }) {
   }
   const { pending, decision, done, working } = backlogSections(rows, runs)
   const byId = new Map(runs.map((run) => [run.id, run]))
-  const section = (title, list, empty) => (
+  const section = (title, list, empty, lead = null) => (
     <section className="rf-section" aria-label={title}>
       <h2>{title} · {list.length}</h2>
+      {lead}
       {list.length
         ? <ul className="rf-list">{list.map((row) => (
           <FrictionItem key={row.id || row.at} row={row} run={byId.get(row.outcome?.run)} onOpen={onOpen} />
@@ -381,7 +415,7 @@ function Backlog({ runs, rows, runTime, onOpen }) {
         pending,
         runTime ? `Nothing waiting. The next run is at ${runTime}.` : 'Nothing waiting.',
       )}
-      {section('Fixes proposed', decision, 'No fixes proposed.')}
+      {section('Fixes proposed', decision, 'No fixes proposed.', decision.length ? <ProposalsChatLink chat={proposalsChat} /> : null)}
       {section('Done', done, 'Nothing settled yet.')}
     </>
   )
@@ -390,7 +424,8 @@ function Backlog({ runs, rows, runTime, onOpen }) {
 function Settings({ appId, token, schedule, pendingCount, running, onChange }) {
   const [models, setModels] = useState([])
   const [agent, setAgent] = useState('')
-  const [time, setTime] = useState(scheduleTime(schedule) || '06:00')
+  const [time, setTime] = useState(scheduleSlot(schedule)?.time || '06:00')
+  const [day, setDay] = useState(scheduleSlot(schedule)?.day ?? 1)
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
   // The time is shown and saved in the schedule's own zone; a schedule without
@@ -421,7 +456,7 @@ function Settings({ appId, token, schedule, pendingCount, running, onChange }) {
     try {
       await window.mobius.storage.set('settings.json', { provider: provider || null, model: model || null })
       const r = await api(token, `/api/apps/${appId}/schedule`, {
-        method: 'POST', body: JSON.stringify({ cron: dailyCron(time), timezone }),
+        method: 'POST', body: JSON.stringify({ cron: weeklyCron(day, time), timezone }),
       })
       setStatus(r.ok ? 'Saved.' : 'The time could not be saved. Try again.')
       if (r.ok) onChange()
@@ -454,8 +489,15 @@ function Settings({ appId, token, schedule, pendingCount, running, onChange }) {
         </select>
       </label>
       <label className="rf-label">
-        Daily run time
-        <span className="rf-hint">When Reflection picks up new friction ({timezone}). Days with nothing new cost nothing.</span>
+        Run day
+        <span className="rf-hint">Reflection runs once a week. A week with nothing new costs nothing.</span>
+        <select className="ma-input" value={day} onChange={(e) => setDay(Number(e.target.value))}>
+          {DAYS.map((name, index) => <option key={name} value={index}>{name}</option>)}
+        </select>
+      </label>
+      <label className="rf-label">
+        Run time
+        <span className="rf-hint">{timezone}</span>
         <input className="ma-input" type="time" value={time} onChange={(e) => setTime(e.target.value)} />
       </label>
       <div className="rf-row">
@@ -504,7 +546,8 @@ export default function App({ appId, token }) {
         <div role="tabpanel" id="rf-panel" aria-labelledby={`rf-tab-${tab}`}>
           {tab === 'reports' && <Reports runs={data.runs} rows={data.rows} onOpen={(run) => setOpenId(run.id)} />}
           {tab === 'backlog' && (
-            <Backlog runs={data.runs} rows={data.rows} runTime={scheduleTime(data.schedule)} onOpen={(run) => setOpenId(run.id)} />
+            <Backlog runs={data.runs} rows={data.rows} runTime={slotLabel(scheduleSlot(data.schedule))} proposalsChat={data.proposalsChat}
+              onOpen={(run) => setOpenId(run.id)} />
           )}
           {tab === 'settings' && (
             <Settings appId={appId} token={token} schedule={data.schedule} pendingCount={pendingCount}
