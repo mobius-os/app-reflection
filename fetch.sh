@@ -28,15 +28,16 @@ PROPOSALS_SCOPE="proposals"
 # The job token lasts two hours, so the wait stays well inside it.
 INVESTIGATION_WAIT_SECS="${INVESTIGATION_WAIT_SECS:-5400}"
 POLL_SECS="${POLL_SECS:-60}"
+IDLE_POLLS=10
 
 # GET an API path with the app's token, printing the reply.
 get() {
-  curl -sf -H @<(printf 'Authorization: Bearer %s\n' "$APP_TOKEN") "$API$1"
+  curl -sf --max-time 30 -H @<(printf 'Authorization: Bearer %s\n' "$APP_TOKEN") "$API$1"
 }
 
 # POST stdin as JSON to an API path with the app's token, printing the reply.
 post() {
-  curl -sf -X POST -H @<(printf 'Authorization: Bearer %s\n' "$APP_TOKEN") \
+  curl -sf --max-time 30 -X POST -H @<(printf 'Authorization: Bearer %s\n' "$APP_TOKEN") \
     -H "Content-Type: application/json" --data-binary @- "$API$1"
 }
 
@@ -72,17 +73,22 @@ start_investigation() {
   wait_for_chat "$chat_id"
 }
 
-# Returns once the chat stops running. A run that outlasts the wait, or a chat
-# list that cannot be read, never costs the owner the week's card.
+# Returns once the run has published its report, or has stayed idle for several
+# polls (it ended without one, or is stuck). A run can look idle briefly while
+# queued or waiting for its helpers, and a chat list that cannot be read says
+# nothing either way. The deadline keeps the week's card from being lost.
 wait_for_chat() {
-  local deadline=$((SECONDS + INVESTIGATION_WAIT_SECS))
+  local deadline=$((SECONDS + INVESTIGATION_WAIT_SECS)) idle=0 state
   while [ "$SECONDS" -lt "$deadline" ]; do
     sleep "$POLL_SECS"
-    get /api/app-chats | python3 -c '
+    [ ! -s "$STORAGE/reports/$1.md" ] || return 0
+    state="$(get /api/app-chats | python3 -c '
 import json, sys
 chats = json.load(sys.stdin)
-sys.exit(0 if any(c.get("id") == sys.argv[1] and c.get("running") for c in chats) else 1)
-' "$1" || return 0
+print("running" if any(c.get("id") == sys.argv[1] and c.get("running") for c in chats) else "idle")
+' "$1")" || continue
+    if [ "$state" = idle ]; then idle=$((idle + 1)); else idle=0; fi
+    [ "$idle" -lt "$IDLE_POLLS" ] || return 0
   done
 }
 
@@ -102,7 +108,7 @@ if due["due"]:
         "`reflection` skill file now, since it may have changed since earlier weeks, and follow "
         "section 5. Do the repeated-work review (5.3) of the changed chat notes before building "
         "the card, and build the visual guide page (5.4) when the card has two or more options. "
-        "There is no time limit on this turn: take the time the review needs.")
+        "Take the time the review needs.")
 PY
 )" || return 1
   [ -n "$content" ] || return 0

@@ -100,6 +100,8 @@ test('a declined, verified or already-resolved proposal leaves the proposed fixe
   const sections = backlogSections(rows, [])
   assert.deepEqual(sections.decision.map((row) => row.id), ['d'])
   assert.deepEqual(sections.done.map((row) => [row.id, row.stage]), [['c', 'resolved'], ['b', 'verified'], ['a', 'declined']])
+  const built = frictionRows(friction, `${outcomes}\n${line({ kind: 'proposal_event', proposal_id: 'd', stage: 'activated' })}`, [])
+  assert.deepEqual(backlogSections(built, []).decision, [])
 })
 
 test('only the weekly digest chat is the proposals chat', () => {

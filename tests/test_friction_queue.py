@@ -289,6 +289,9 @@ def test_undecided_lists_proposals_until_a_decision_or_closure_is_recorded(tmp_p
   friction_queue.record_proposal(tmp_path, "c", "resolved", "commit:abc123", "Fixed by another change.")
   # Revising a proposal does not decide it; the others no longer wait for the owner.
   assert [p["proposal_id"] for p in friction_queue.undecided(tmp_path)] == ["a", "d"]
+  # New evidence that revises a declined fix puts it back in front of the owner.
+  friction_queue.record_proposal(tmp_path, "b", "revised", "report:run-3", "A different fix.")
+  assert [p["proposal_id"] for p in friction_queue.undecided(tmp_path)] == ["a", "b", "d"]
 
 
 def test_approved_work_stays_outstanding_until_implemented_or_closed(tmp_path, monkeypatch):

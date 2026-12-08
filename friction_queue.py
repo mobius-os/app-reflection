@@ -51,9 +51,6 @@ OUTCOMES = {
 # `resolved` means a later change, not this proposal, already fixed the cause.
 PROPOSAL_STAGES = {"revised", "approved", "declined", "implemented", "activated",
                    "verified", "resolved"}
-# A proposal with any of these needs no owner decision any more; `revised`
-# alone leaves it waiting for one.
-DECIDED_STAGES = PROPOSAL_STAGES - {"revised"}
 # Any of these after the latest `approved` means the approved work was carried
 # through or closed; without one, an implementation was interrupted.
 APPROVAL_CLOSING_STAGES = {"implemented", "activated", "verified", "declined", "resolved"}
@@ -138,9 +135,12 @@ def undecided(storage: Path) -> list[dict]:
   """Proposals still waiting for the owner, oldest first (ledger order)."""
   trails = _proposal_trails(storage)
   return [proposal for proposal in _proposal_view(trails)
-          if not any(record.get("kind") == "proposal_event"
-                     and record.get("stage") in DECIDED_STAGES
-                     for record in trails[proposal["proposal_id"]])]
+          if _latest_stage(trails[proposal["proposal_id"]]) in (None, "revised")]
+
+
+def _latest_stage(trail: list[dict]) -> str | None:
+  stages = [record.get("stage") for record in trail if record.get("kind") == "proposal_event"]
+  return stages[-1] if stages else None
 
 
 def approved_unfinished(storage: Path) -> list[dict]:

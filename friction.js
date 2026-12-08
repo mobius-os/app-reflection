@@ -37,7 +37,7 @@ export function frictionRows(frictionText, outcomesText, runs = []) {
 }
 
 // Stages after which a proposal needs nothing more from the owner or a fix.
-const CLOSED_STAGES = new Set(['declined', 'verified', 'resolved'])
+const CLOSED_STAGES = new Set(['declined', 'implemented', 'activated', 'verified', 'resolved'])
 
 // Older runs' reports are read only when opened. This remembers each read
 // across refreshes: the text, null when the run had no report, or a failure

@@ -316,3 +316,30 @@ def test_the_card_waits_until_the_investigation_has_finished(tmp_path, api):
   # Still running until the bounded wait ends; the card is then sent anyway.
   assert time.monotonic() - started >= 1
   assert [body["scope"][:3] for _path, _auth, body in requests] == ["run", "pro"]
+
+
+def test_a_published_report_ends_the_wait_even_if_the_chat_list_fails(tmp_path, api):
+  base_url, requests = api
+  storage = _storage(tmp_path)
+  _undecided_proposal(storage)
+  (storage / "friction.jsonl").write_text(json.dumps({"id": "a", "friction": "x"}) + "\n")
+  (storage / "reports").mkdir()
+  (storage / "reports" / "chat-1.md").write_text("# Done\n")
+  api.failing.add("/api/app-chats")
+
+  _run(tmp_path, base_url)
+
+  # The wait ends on the report; the digest then reports the unreadable list.
+  assert [body["scope"][:3] for _path, _auth, body in requests] == ["run"]
+
+
+def test_an_unreadable_chat_list_does_not_end_the_wait(tmp_path, api):
+  base_url, _requests = api
+  storage = _storage(tmp_path)
+  (storage / "friction.jsonl").write_text(json.dumps({"id": "a", "friction": "x"}) + "\n")
+  api.failing.add("/api/app-chats")
+  started = time.monotonic()
+
+  _run(tmp_path, base_url)
+
+  assert time.monotonic() - started >= 1
