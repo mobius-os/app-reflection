@@ -1,8 +1,8 @@
 {
   "id": "reflection",
   "name": "Reflection",
-  "version": "4.0.2",
-  "description": "Agents log friction as it happens; on days with new friction, Reflection investigates and reports proposed fixes without making changes.",
+  "version": "4.2.0",
+  "description": "Agents log friction as it happens; once a week Reflection investigates what is new, reports, and brings proposed fixes and repeated-work ideas to you in one chat, and makes the ones you approve.",
   "author": "mobius-os",
   "license": "MIT",
   "homepage": "https://github.com/mobius-os/app-reflection",
@@ -21,7 +21,7 @@
   },
   "permissions": {},
   "schedule": {
-    "default": "0 6 * * *",
+    "default": "0 6 * * 1",
     "user_configurable": true,
     "job": "fetch.sh"
   },
@@ -38,6 +38,7 @@
     "friction.js",
     "schedule.js",
     "friction_queue.py",
+    "digest.py",
     "service.py",
     "reflection.md",
     "reflection-core.md"

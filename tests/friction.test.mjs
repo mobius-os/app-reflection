@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { backlogSections, createOlderReports, frictionRows, isRunChat, reportHeadline } from '../friction.js'
+import { backlogSections, createOlderReports, frictionRows, isProposalsChat, isRunChat, reportHeadline } from '../friction.js'
 
 const line = (value) => JSON.stringify(value)
 
@@ -78,11 +78,36 @@ test('proposal lifecycle events never become friction outcomes in the backlog', 
   const friction = line({ id: 'a', friction: 'example' })
   const outcomes = [
     line({ friction_id: 'a', outcome: 'asked', run: 'complete' }),
-    line({ kind: 'proposal_event', proposal_id: 'a', friction_id: 'a', stage: 'verified' }),
+    line({ kind: 'proposal_event', proposal_id: 'a', friction_id: 'a', stage: 'approved' }),
   ].join('\n')
   const rows = frictionRows(friction, outcomes, [{ id: 'complete', report: '# Proposal' }])
   assert.equal(rows[0].outcome.outcome, 'asked')
+  assert.equal(rows[0].stage, 'approved')
+  // Approved is not finished: it stays with the proposed fixes.
   assert.deepEqual(backlogSections(rows, []).decision.map((row) => row.id), ['a'])
+})
+
+test('a declined, verified or already-resolved proposal leaves the proposed fixes', () => {
+  const friction = ['a', 'b', 'c', 'd'].map((id) => line({ id, friction: id })).join('\n')
+  const outcomes = [
+    ...['a', 'b', 'c', 'd'].map((id) => line({ friction_id: id, outcome: 'asked', run: 'r' })),
+    line({ kind: 'proposal_event', proposal_id: 'a', stage: 'declined' }),
+    line({ kind: 'proposal_event', proposal_id: 'b', stage: 'implemented' }),
+    line({ kind: 'proposal_event', proposal_id: 'b', stage: 'verified' }),
+    line({ kind: 'proposal_event', proposal_id: 'c', stage: 'resolved' }),
+  ].join('\n')
+  const rows = frictionRows(friction, outcomes, [{ id: 'r', report: '# R' }])
+  const sections = backlogSections(rows, [])
+  assert.deepEqual(sections.decision.map((row) => row.id), ['d'])
+  assert.deepEqual(sections.done.map((row) => [row.id, row.stage]), [['c', 'resolved'], ['b', 'verified'], ['a', 'declined']])
+  const built = frictionRows(friction, `${outcomes}\n${line({ kind: 'proposal_event', proposal_id: 'd', stage: 'activated' })}`, [])
+  assert.deepEqual(backlogSections(built, []).decision, [])
+})
+
+test('only the weekly digest chat is the proposals chat', () => {
+  assert.equal(isProposalsChat({ scope: 'proposals' }), true)
+  assert.equal(isProposalsChat({ scope: 'run-20260926T065626' }), false)
+  assert.equal(isProposalsChat(null), false)
 })
 
 test('an outcome stays joined to an older run whose report is not loaded yet', () => {

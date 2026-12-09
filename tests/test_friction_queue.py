@@ -279,3 +279,57 @@ def test_malformed_ledger_objects_cannot_crash_proposal_projection(tmp_path, mon
     ledger.write(json.dumps({"outcome": "joined", "proposal_id": "ask", "run": "run-1"}) + "\n")
     ledger.write(json.dumps({"kind": "proposal_event", "proposal_id": "ask", "outcome": "joined"}) + "\n")
   assert friction_queue.proposals(tmp_path)[0]["linked_friction_ids"] == []
+
+
+def test_undecided_lists_proposals_until_a_decision_or_closure_is_recorded(tmp_path, monkeypatch):
+  _log(tmp_path, *"abcd")
+  _publish(tmp_path, monkeypatch, "run-1", *(_decision(i, "asked", f"Fix {i}.") for i in "abcd"))
+  friction_queue.record_proposal(tmp_path, "a", "revised", "report:run-2", "Narrower fix.")
+  friction_queue.record_proposal(tmp_path, "b", "declined", "chat:owner-answer", "Owner said no.")
+  friction_queue.record_proposal(tmp_path, "c", "resolved", "commit:abc123", "Fixed by another change.")
+  # Revising a proposal does not decide it; the others no longer wait for the owner.
+  assert [p["proposal_id"] for p in friction_queue.undecided(tmp_path)] == ["a", "d"]
+  # New evidence that revises a declined fix puts it back in front of the owner.
+  friction_queue.record_proposal(tmp_path, "b", "revised", "report:run-3", "A different fix.")
+  assert [p["proposal_id"] for p in friction_queue.undecided(tmp_path)] == ["a", "b", "d"]
+
+
+def test_approved_work_stays_outstanding_until_implemented_or_closed(tmp_path, monkeypatch):
+  _log(tmp_path, *"abcdef")
+  _publish(tmp_path, monkeypatch, "run-1", *(_decision(i, "asked", f"Fix {i}.") for i in "abcdef"))
+  for proposal_id in "abcdef":
+    friction_queue.record_proposal(tmp_path, proposal_id, "approved", "chat:card-1", "Approved.")
+  friction_queue.record_proposal(tmp_path, "b", "implemented", "commit:b1", "Fixed.")
+  friction_queue.record_proposal(tmp_path, "c", "verified", "chat:check", "Seen working.")
+  friction_queue.record_proposal(tmp_path, "d", "declined", "chat:card-2", "Owner withdrew it.")
+  friction_queue.record_proposal(tmp_path, "e", "resolved", "commit:other", "Fixed elsewhere.")
+  # A revised fix approved again after an implementation is outstanding again.
+  friction_queue.record_proposal(tmp_path, "f", "implemented", "commit:f1", "First fix.")
+  friction_queue.record_proposal(tmp_path, "f", "approved", "chat:card-3", "Approved the revision.")
+  # An interrupted implementation is the outstanding work, not an undecided ask.
+  assert [p["proposal_id"] for p in friction_queue.approved_unfinished(tmp_path)] == ["a", "f"]
+  assert friction_queue.undecided(tmp_path) == []
+
+
+def test_digest_proposal_without_friction_joins_the_same_lifecycle(tmp_path, monkeypatch):
+  monkeypatch.setenv("CHAT_ID", "proposals-chat")
+  _log(tmp_path, "pending")
+  idea = friction_queue.propose(tmp_path, "skill-release-notes", "chats c1, c2, c3",
+                                "Agents write release notes by hand; a skill would fix the steps.")
+  assert idea["chat_id"] == "proposals-chat"
+  [view] = friction_queue.proposals(tmp_path)
+  assert (view["proposal_id"], view["reference"]) == ("skill-release-notes", "chats c1, c2, c3")
+  assert [p["proposal_id"] for p in friction_queue.undecided(tmp_path)] == ["skill-release-notes"]
+  friction_queue.record_proposal(tmp_path, "skill-release-notes", "approved", "chat:answer", "Approved on the card.")
+  assert friction_queue.undecided(tmp_path) == []
+  # A digest proposal is not friction: the queue is unchanged.
+  assert [entry["id"] for entry in friction_queue.pending(tmp_path)] == ["pending"]
+
+
+@pytest.mark.parametrize("taken", ["pending", "skill-x"])
+def test_a_digest_proposal_cannot_reuse_a_friction_or_proposal_id(tmp_path, taken):
+  _log(tmp_path, "pending")
+  friction_queue.propose(tmp_path, "skill-x", "chat c1", "First.")
+  with pytest.raises(ValueError, match="already names"):
+    friction_queue.propose(tmp_path, taken, "chat c2", "Again.")
+  assert len(friction_queue.proposals(tmp_path)) == 1

@@ -16,6 +16,13 @@ an interrupted report handoff.
       Print the report-backed proposal and its observed history.
   friction_queue.py proposals <storage-dir>
       Print the current report-backed proposal view, preserving unknown stages.
+  friction_queue.py undecided <storage-dir>
+      Print the proposals with no recorded decision or closure yet.
+  friction_queue.py approved-unfinished <storage-dir>
+      Print the approved proposals whose implementation was never recorded.
+  friction_queue.py propose <storage-dir> <proposal-id> <reference> <note>
+      Raise a proposal that no friction entry carries (repeated work the weekly
+      digest found), backed by the cited chats instead of a report.
 """
 
 from __future__ import annotations
@@ -41,7 +48,12 @@ OUTCOMES = {
 
 
 # Observations, never inferred authority or an automatic state machine.
-PROPOSAL_STAGES = {"revised", "approved", "declined", "implemented", "activated", "verified"}
+# `resolved` means a later change, not this proposal, already fixed the cause.
+PROPOSAL_STAGES = {"revised", "approved", "declined", "implemented", "activated",
+                   "verified", "resolved"}
+# Any of these after the latest `approved` means the approved work was carried
+# through or closed; without one, an implementation was interrupted.
+APPROVAL_CLOSING_STAGES = {"implemented", "activated", "verified", "declined", "resolved"}
 
 
 def _read_jsonl(path: Path) -> list[dict]:
@@ -77,7 +89,7 @@ def _proposal_trails(storage: Path) -> dict[str, list[dict]]:
   """Project the existing ledger once; absence of evidence stays unknown."""
   records = _read_jsonl(storage / "outcomes.jsonl")
   backed = [record for record in records
-            if record.get("kind") == "proposal_event" or
+            if record.get("kind") in ("proposal_event", "proposal") or
             (record.get("run") and
              (storage / "reports" / f"{record['run']}.md").is_file())]
   trails: dict[str, list[dict]] = {}
@@ -101,17 +113,83 @@ def history(storage: Path, proposal_id: str) -> list[dict]:
 
 def proposals(storage: Path) -> list[dict]:
   """Expose observed stages, not an inferred approval or completion status."""
+  return _proposal_view(_proposal_trails(storage))
+
+
+def _proposal_view(trails: dict[str, list[dict]]) -> list[dict]:
   view = []
-  for proposal_id, trail in _proposal_trails(storage).items():
+  for proposal_id, trail in trails.items():
     origin = trail[0]
     events = [record for record in trail[1:] if record.get("kind") == "proposal_event"]
     last = events[-1] if events else None
     view.append({"proposal_id": proposal_id, "report_run": origin.get("run"),
                  "proposal_note": origin.get("note"),
+                 **({"reference": origin["reference"]} if origin.get("reference") else {}),
                  "linked_friction_ids": [record["friction_id"] for record in trail[1:]
                                          if record.get("kind") != "proposal_event"],
                  "last_observation": last})
   return view
+
+
+def undecided(storage: Path) -> list[dict]:
+  """Proposals still waiting for the owner, oldest first (ledger order)."""
+  trails = _proposal_trails(storage)
+  return [proposal for proposal in _proposal_view(trails)
+          if _latest_stage(trails[proposal["proposal_id"]]) in (None, "revised")]
+
+
+def _latest_stage(trail: list[dict]) -> str | None:
+  stages = [record.get("stage") for record in trail if record.get("kind") == "proposal_event"]
+  return stages[-1] if stages else None
+
+
+def approved_unfinished(storage: Path) -> list[dict]:
+  """Approved proposals with no later implementation or closure, ledger order.
+
+  Derived from the same trail as `undecided`; a re-approval after a closure
+  (say, a revised fix approved after `declined`) is outstanding again."""
+  trails = _proposal_trails(storage)
+  outstanding = []
+  for proposal in _proposal_view(trails):
+    stages = [record.get("stage") for record in trails[proposal["proposal_id"]]
+              if record.get("kind") == "proposal_event"]
+    approvals = [index for index, stage in enumerate(stages) if stage == "approved"]
+    if approvals and not APPROVAL_CLOSING_STAGES & set(stages[approvals[-1] + 1:]):
+      outstanding.append(proposal)
+  return outstanding
+
+
+def propose(storage: Path, proposal_id: str, reference: str, note: str) -> dict:
+  """An `asked` proposal of the digest's own, so `record` and the views treat
+  it like a reported one. Its evidence is the reference, not a report."""
+  if not proposal_id.strip() or not reference.strip() or not note.strip():
+    raise ValueError("a proposal ID, evidence reference and note are required")
+  proposal_id = proposal_id.strip()
+  with (storage / "outcomes.jsonl").open("a+b") as outcomes:
+    fcntl.flock(outcomes, fcntl.LOCK_EX)
+    taken = {entry.get("id") for entry in _read_jsonl(storage / "friction.jsonl")}
+    taken |= {record.get("friction_id") for record in _read_jsonl(storage / "outcomes.jsonl")}
+    if proposal_id in taken:
+      raise ValueError("that ID already names a friction entry or proposal")
+    record = {"kind": "proposal", "friction_id": proposal_id, "outcome": "asked",
+              "reference": reference.strip(), "note": note.strip(),
+              "at": datetime.now(UTC).isoformat(timespec="seconds"),
+              **({"chat_id": os.environ["CHAT_ID"]} if os.environ.get("CHAT_ID") else {})}
+    _append(outcomes, [record])
+    return record
+
+
+def _append(outcomes, records: list[dict]) -> None:
+  """Append whole lines to the locked ledger, durably."""
+  outcomes.seek(0, os.SEEK_END)
+  if outcomes.tell():
+    outcomes.seek(-1, os.SEEK_END)
+    if outcomes.read(1) != b"\n":
+      outcomes.write(b"\n")  # Keep a crashed partial line from swallowing the next record.
+  payload = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records)
+  outcomes.write(payload.encode("utf-8"))
+  outcomes.flush()
+  os.fsync(outcomes.fileno())
 
 
 def record_proposal(storage: Path, proposal_id: str, stage: str,
@@ -132,14 +210,7 @@ def record_proposal(storage: Path, proposal_id: str, stage: str,
     event = {"kind": "proposal_event", "proposal_id": proposal_id,
              "stage": stage, "reference": reference.strip(), "note": note.strip(),
              "at": datetime.now(UTC).isoformat(timespec="seconds")}
-    outcomes.seek(0, os.SEEK_END)
-    if outcomes.tell():
-      outcomes.seek(-1, os.SEEK_END)
-      if outcomes.read(1) != b"\n":
-        outcomes.write(b"\n")
-    outcomes.write((json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8"))
-    outcomes.flush()
-    os.fsync(outcomes.fileno())
+    _append(outcomes, [event])
     return event
 
 
@@ -198,15 +269,7 @@ def publish(storage: Path, draft: Path, decisions: list[dict]) -> Path:
                 "note": item["note"].strip(), "at": at, "run": run,
                 **({"proposal_id": item["proposal_id"]} if "proposal_id" in item else {})}
                for item in decisions]
-    outcomes.seek(0, os.SEEK_END)
-    if outcomes.tell():
-      outcomes.seek(-1, os.SEEK_END)
-      if outcomes.read(1) != b"\n":
-        outcomes.write(b"\n")  # Keep a crashed partial line from swallowing the next record.
-    payload = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records)
-    outcomes.write(payload.encode("utf-8"))
-    outcomes.flush()
-    os.fsync(outcomes.fileno())
+    _append(outcomes, records)
     return destination
 
 
@@ -234,6 +297,19 @@ def main(argv: list[str]) -> int:
     return 0
   if len(argv) == 3 and argv[1] == "proposals":
     print(json.dumps(proposals(Path(argv[2])), ensure_ascii=False, indent=1))
+    return 0
+  if len(argv) == 3 and argv[1] == "undecided":
+    print(json.dumps(undecided(Path(argv[2])), ensure_ascii=False, indent=1))
+    return 0
+  if len(argv) == 3 and argv[1] == "approved-unfinished":
+    print(json.dumps(approved_unfinished(Path(argv[2])), ensure_ascii=False, indent=1))
+    return 0
+  if len(argv) == 6 and argv[1] == "propose":
+    try:
+      print(json.dumps(propose(Path(argv[2]), *argv[3:]), ensure_ascii=False))
+    except (OSError, ValueError) as exc:
+      print(f"friction_queue: {exc}", file=sys.stderr)
+      return 1
     return 0
   print(__doc__.strip(), file=sys.stderr)
   return 2
