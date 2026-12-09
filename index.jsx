@@ -1,7 +1,7 @@
 // Reflection: each run's report (with its chat), the friction backlog and the
 // weekly proposals chat where the owner approves fixes, and when and with
 // which agent it runs.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { ArrowLeft, Chat, ChevronRight, Lightbulb, Play, Reload } from '@openai/apps-sdk-ui/components/Icon'
@@ -10,10 +10,11 @@ import { DAYS, scheduleSlot, slotLabel, weeklyCron } from './schedule.js'
 
 // Shapes follow the shared app-component catalog (mobius-ui:* labels).
 const CSS = `
-  .ma-root { box-sizing: border-box; position: relative; min-height: 100dvh; overflow-x: clip;
+  .ma-root { box-sizing: border-box; position: relative; height: 100dvh; min-height: 0;
+    display: flex; flex-direction: column; overflow: hidden;
     background: var(--bg); color: var(--text); font-family: var(--font); -webkit-font-smoothing: antialiased; }
   /* One centered 760px column, header included, like Skills and Integrations. */
-  .ma-header { position: sticky; top: 0; z-index: 2; background: var(--bg); }
+  .ma-header { flex: 0 0 auto; background: var(--bg); }
   .ma-header-inner { max-width: 760px; margin-inline: auto; display: flex; align-items: center; gap: 12px; min-height: 48px;
     padding: max(12px, env(safe-area-inset-top)) 16px 12px; border-bottom: 1px solid var(--border); }
   .ma-brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
@@ -22,21 +23,27 @@ const CSS = `
   .ma-title { margin: 0; font-size: 18px; font-weight: 700; }
   .ma-subtitle { display: block; margin-top: 1px; font-size: 12px; color: var(--muted);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-  .rf-page { max-width: 760px; margin: 0 auto; padding: 16px 16px 48px; }
-  .ma-seg { display: flex; gap: 2px; height: 44px; margin-bottom: 18px; background: var(--surface-2, var(--surface));
+  .rf-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .rf-tabs { width: min(100%, 760px); box-sizing: border-box; margin-inline: auto; padding: 14px 16px 9px; }
+  .rf-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+  .rf-scroll::-webkit-scrollbar { display: none; }
+  .rf-content { max-width: 760px; margin-inline: auto; padding: 12px 16px 48px; }
+  .rf-intro { margin: 0 0 18px; }
+  .rf-intro h2 { margin: 0 0 5px; font-size: 20px; font-weight: 680; letter-spacing: -.02em; }
+  .rf-intro p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+  .ma-seg { display: flex; gap: 2px; height: 44px; background: var(--surface);
     border-radius: 10px; box-shadow: inset 0 0 0 1px var(--border); }
-  .ma-seg-btn { flex: 1; box-sizing: border-box; min-height: 44px; padding: 6px 14px; border: 0; border-radius: 7px;
-    background: transparent; color: var(--muted); font-family: var(--font); font-size: 13px; font-weight: 650; cursor: pointer;
-    transition: background .15s, color .15s; }
+  .ma-seg-btn { flex: 1; min-width: 0; box-sizing: border-box; min-height: 44px; padding: 6px 4px; border: 0; border-radius: 7px;
+    background: transparent; color: var(--muted); font-family: var(--font); font-size: 13px; font-weight: 650; cursor: pointer; }
   .ma-seg-btn:hover { color: var(--text); }
-  .ma-seg-btn.is-active { background: var(--accent); color: var(--accent-fg); }
+  .ma-seg-btn.is-active { background: var(--sel-fill, var(--surface-2)); color: var(--text); }
   .ma-card { box-sizing: border-box; display: flex; align-items: center; gap: 14px; width: 100%; min-height: 44px; padding: 15px 16px;
     text-align: left; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px;
     font-family: var(--font); transition: border-color .16s ease, transform .12s ease; }
-  button.ma-card { cursor: pointer; }
-  button.ma-card:hover { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); }
-  button.ma-card:active { transform: scale(.992); }
-  .ma-card.is-featured { border-left: 3px solid var(--accent); }
+  button.ma-card { cursor: pointer; border-width: 0 0 1px; border-radius: 0;
+    background: transparent; padding-inline: 3px; }
+  @media (hover: hover) { button.ma-card:hover { background: var(--hover-wash, var(--surface)); } }
+  .rf-report-list { gap: 0; border-top: 1px solid var(--border); }
   .ma-card-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
   .ma-card-title { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.35; }
   .ma-card-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; font-weight: 500; color: var(--muted); }
@@ -49,7 +56,14 @@ const CSS = `
   .rf-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 -10px -8px; }
   .rf-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
   .rf-section { margin: 0 0 26px; }
-  .rf-section h2 { margin: 0 0 10px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+  .rf-section h3 { margin: 0 0 10px; display: flex; align-items: baseline; gap: 8px;
+    font-size: 15px; font-weight: 680; color: var(--text); }
+  .rf-count { font-size: 12px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .rf-more { margin-top: 9px; }
+  .rf-section .rf-list { border-top: 1px solid var(--border); gap: 0; }
+  .rf-section .rf-item { border: 0; border-bottom: 1px solid var(--border); border-radius: 0;
+    background: transparent; padding-inline: 2px; }
+  .rf-section .rf-actions { margin: 0 0 -7px -10px; }
   .rf-quiet { margin: 0; padding: 4px 2px; font-size: 14px; color: var(--muted); }
   .rf-proposals { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; }
   .rf-report-error { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
@@ -60,16 +74,24 @@ const CSS = `
     border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border)); font-size: 30px; }
   .ma-empty-title { font-size: 17px; font-weight: 700; color: var(--text); letter-spacing: -0.01em; }
   .ma-empty-text { margin: 0; font-size: 14px; line-height: 1.6; }
-  .ma-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 10px 16px;
-    border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-family: var(--font);
-    font-size: 14px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background .14s ease, transform .1s ease; }
+  /* Q&A-inspired text actions: neutral Commit and quiet supporting actions. */
+  .ma-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-width: var(--card-action-min-width, 104px); min-height: var(--card-action-height, 36px);
+    padding: 4px var(--card-action-pad, 16px); border-radius: var(--card-action-radius, 9px);
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+    font: 600 var(--card-action-font, 14px)/1.2 var(--font); cursor: pointer;
+    transition: background .15s, opacity .15s; touch-action: manipulation; }
   .ma-btn svg { font-size: 18px; }
-  .ma-btn:active { transform: scale(.97); }
-  .ma-btn:disabled { opacity: .5; cursor: default; transform: none; }
-  .ma-btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
-  .ma-btn-secondary { background: var(--surface-2, var(--surface)); }
-  .ma-btn-ghost { background: transparent; border-color: transparent; color: var(--text); padding: 10px; }
-  .ma-btn-ghost:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .ma-btn:not(:disabled):active { opacity: .8; }
+  .ma-btn:disabled { color: var(--muted); opacity: .6; cursor: default; }
+  .ma-btn-ghost { min-width: 0; padding-inline: 12px; background: transparent;
+    border-color: transparent; color: var(--muted); font-weight: 500; }
+  @media (hover: hover) {
+    .ma-btn:not(:disabled):hover { background: color-mix(in srgb, var(--text) 12%, var(--surface-2)); }
+    .ma-btn.ma-btn-ghost:not(:disabled):hover { background: var(--hover-wash, var(--surface)); color: var(--text); }
+  }
+  @media (any-pointer: coarse) { .ma-btn { min-height: max(44px, var(--card-action-height, 36px)); } }
+  @media (prefers-reduced-motion: reduce) { .ma-btn { transition: none; } }
   .ma-btn:focus-visible, .ma-card:focus-visible, .ma-seg-btn:focus-visible, .ma-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .ma-input { box-sizing: border-box; width: 100%; min-height: 44px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
     background: var(--surface); color: var(--text); font: 15px var(--font); }
@@ -82,6 +104,10 @@ const CSS = `
   .rf-report code { font-size: 13px; }
   .rf-chat { margin-top: 22px; height: 70vh; min-height: 420px; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); }
   .rf-form { display: flex; flex-direction: column; gap: 20px; }
+  .rf-schedule-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 12px; }
+  .rf-form-section { border-top: 1px solid var(--border); padding-top: 15px; }
+  .rf-form-section h3 { margin: 0 0 6px; font-size: 15px; font-weight: 680; }
+  .rf-form-section > p { margin: 0 0 12px; }
   .rf-label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 650; }
   .rf-hint { font-size: 13px; font-weight: 400; color: var(--muted); line-height: 1.5; }
   .rf-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
@@ -295,20 +321,20 @@ function RunChat({ chatId }) {
   return <div ref={mount} className="rf-chat" aria-label="Reflection chat" />
 }
 
-function Report({ run, onBack, loadReport }) {
+function Report({ run, onBack, backLabel, loadReport }) {
   const pending = run.report === undefined
   useEffect(() => { if (pending) loadReport(run.id) }, [pending, run.id, loadReport])
   const html = run.report ? DOMPurify.sanitize(marked.parse(run.report)) : ''
   return (
     <article>
-      <button type="button" className="ma-btn ma-btn-ghost rf-back" onClick={onBack}><ArrowLeft /> Reports</button>
+      <button type="button" className="ma-btn ma-btn-ghost rf-back" onClick={onBack}><ArrowLeft /> {backLabel}</button>
       {html
         ? <div className="rf-report" dangerouslySetInnerHTML={{ __html: html }} />
         : pending && run.reportError
           ? (
             <div className="rf-report-error" role="alert">
               <p className="rf-quiet">This report could not be loaded.</p>
-              <button type="button" className="ma-btn ma-btn-secondary" onClick={() => loadReport(run.id)}>Try again</button>
+              <button type="button" className="ma-btn" onClick={() => loadReport(run.id)}>Try again</button>
             </div>
           )
           : pending
@@ -339,10 +365,10 @@ function Reports({ runs, rows, onOpen }) {
     )
   }
   return (
-    <ul className="rf-list" aria-label="Reports">
+    <ul className="rf-list rf-report-list" aria-label="Reports">
       {runs.map((run) => (
         <li key={run.id}>
-          <button type="button" className={`ma-card${proposals.has(run.id) || run.awaiting_owner ? ' is-featured' : ''}`} onClick={() => onOpen(run)}>
+          <button type="button" className="ma-card" data-rf-focus={run.id} onClick={() => onOpen(run)}>
             <div className="ma-card-main">
               <div className="ma-card-title">{reportHeadline(run.report) || run.title}</div>
               <div className="ma-card-sub">{runTag(run, proposals)}<span>{when(run.created_at)}</span></div>
@@ -368,7 +394,7 @@ function FrictionItem({ row, run, onOpen }) {
       {(chatId || run) && (
         <div className="rf-actions">
           {chatId && <button type="button" className="ma-btn ma-btn-ghost" onClick={() => openChat(chatId)}><Chat /> Where it happened</button>}
-          {run && <button type="button" className="ma-btn ma-btn-ghost" onClick={() => onOpen(run)}><ChevronRight /> Report</button>}
+          {run && <button type="button" className="ma-btn ma-btn-ghost" data-rf-focus={row.id} onClick={() => onOpen(run)}><ChevronRight /> Report</button>}
         </div>
       )}
     </li>
@@ -380,13 +406,17 @@ function ProposalsChatLink({ chat }) {
   if (!chat) return <p className="rf-quiet">Reflection brings these to you once a week in a Reflection proposals chat.</p>
   return (
     <div className="rf-proposals">
-      <button type="button" className="ma-btn ma-btn-secondary" onClick={() => openFullChat(chat.id)}><Chat /> Open proposals chat</button>
+      <button type="button" className="ma-btn" onClick={() => openFullChat(chat.id)}><Chat /> Open proposals chat</button>
       {chat.awaiting_owner && <span className="rf-tag is-accent">Needs your answer</span>}
     </div>
   )
 }
 
-function Backlog({ runs, rows, runTime, proposalsChat, onOpen }) {
+// Limit the initial DOM without cutting off any of the log. Each lane keeps
+// its own count and visible range so a long waiting queue cannot bury proposals.
+const BACKLOG_PAGE_SIZE = 8
+
+function Backlog({ runs, rows, runTime, proposalsChat, onOpen, shown, onShowMore }) {
   if (!rows.length) {
     return (
       <Empty title="No friction logged yet">
@@ -397,26 +427,39 @@ function Backlog({ runs, rows, runTime, proposalsChat, onOpen }) {
   }
   const { pending, decision, done, working } = backlogSections(rows, runs)
   const byId = new Map(runs.map((run) => [run.id, run]))
-  const section = (title, list, empty, lead = null) => (
-    <section className="rf-section" aria-label={title}>
-      <h2>{title} · {list.length}</h2>
-      {lead}
-      {list.length
-        ? <ul className="rf-list">{list.map((row) => (
-          <FrictionItem key={row.id || row.at} row={row} run={byId.get(row.outcome?.run)} onOpen={onOpen} />
-        ))}</ul>
-        : <p className="rf-quiet">{empty}</p>}
-    </section>
-  )
+  const section = (key, title, list, empty, lead = null) => {
+    const limit = shown[key] ?? BACKLOG_PAGE_SIZE
+    const more = Math.min(BACKLOG_PAGE_SIZE, list.length - limit)
+    return (
+      <section className="rf-section" aria-label={title}>
+        <h3>{title} <span className="rf-count">{list.length}</span></h3>
+        {lead}
+        {list.length
+          ? <ul className="rf-list">{list.slice(0, limit).map((row) => (
+            <FrictionItem key={row.id || row.at} row={row} run={byId.get(row.outcome?.run)} onOpen={onOpen} />
+          ))}</ul>
+          : <p className="rf-quiet">{empty}</p>}
+        {more > 0 && (
+          <button type="button" className="ma-btn ma-btn-ghost rf-more"
+            aria-label={`Show ${more} more in ${title}`} onClick={() => onShowMore(key, limit + more)}>
+            Show {more} more
+          </button>
+        )}
+      </section>
+    )
+  }
+  const proposals = section('decision', 'Fixes proposed', decision, 'No fixes proposed.',
+    decision.length ? <ProposalsChatLink chat={proposalsChat} /> : null)
   return (
     <>
+      {decision.length > 0 && proposals}
       {section(
-        working ? 'Being worked on now' : 'Waiting for the next run',
+        'pending', working ? 'Being worked on now' : 'Waiting for the next run',
         pending,
         runTime ? `Nothing waiting. The next run is at ${runTime}.` : 'Nothing waiting.',
       )}
-      {section('Fixes proposed', decision, 'No fixes proposed.', decision.length ? <ProposalsChatLink chat={proposalsChat} /> : null)}
-      {section('Done', done, 'Nothing settled yet.')}
+      {decision.length === 0 && proposals}
+      {section('done', 'Done', done, 'Nothing settled yet.')}
     </>
   )
 }
@@ -428,26 +471,36 @@ function Settings({ appId, token, schedule, pendingCount, running, onChange }) {
   const [day, setDay] = useState(scheduleSlot(schedule)?.day ?? 1)
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
+  const [agentStatus, setAgentStatus] = useState('loading')
+  const [agentAttempt, setAgentAttempt] = useState(0)
   // The time is shown and saved in the schedule's own zone; a schedule without
   // one takes this device's zone.
   const timezone = (schedule?.zone_cron && schedule.timezone)
     || Intl.DateTimeFormat().resolvedOptions().timeZone
 
   useEffect(() => {
-    const store = window.mobius?.storage
+    let active = true
+    setAgentStatus('loading')
     Promise.all([
       api(token, '/api/auth/providers/status').then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
       api(token, '/api/auth/providers/models').then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
-      store?.get?.('settings.json').catch(() => null),
-    ]).then(([connected, catalog, settings]) => {
+      readTextOrThrow(appId, token, 'settings.json'),
+    ]).then(([connected, catalog, rawSettings]) => {
+      if (!active) return
+      const settings = rawSettings === null ? null : JSON.parse(rawSettings)
       setModels(Object.keys(PROVIDERS)
         .filter((provider) => connected?.[provider]?.configured && Array.isArray(catalog?.[provider]))
         .map((provider) => ({ provider, models: catalog[provider].filter((m) => typeof m?.id === 'string') })))
-      if (settings?.provider) setAgent(`${settings.provider}:${settings.model || ''}`)
+      setAgent(settings?.provider ? `${settings.provider}:${settings.model || ''}` : '')
+      setAgentStatus('ready')
+    }).catch(() => {
+      if (active) setAgentStatus('error')
     })
-  }, [token])
+    return () => { active = false }
+  }, [appId, token, agentAttempt])
 
   const save = async () => {
+    if (agentStatus !== 'ready') return
     setBusy(true)
     setStatus('Saving…')
     // Model ids may themselves contain a colon; only the first one separates.
@@ -476,33 +529,52 @@ function Settings({ appId, token, schedule, pendingCount, running, onChange }) {
 
   return (
     <div className="rf-form">
-      <label className="rf-label">
-        Agent
-        <span className="rf-hint">Who works through the friction. Automatic uses your background agents in order.</span>
-        <select className="ma-input" value={agent} onChange={(e) => setAgent(e.target.value)}>
-          <option value="">Automatic (your background agents)</option>
-          {models.map((group) => (
-            <optgroup key={group.provider} label={PROVIDERS[group.provider]}>
-              {group.models.map((m) => <option key={m.id} value={`${group.provider}:${m.id}`}>{m.name || m.id}</option>)}
-            </optgroup>
-          ))}
-        </select>
-      </label>
-      <label className="rf-label">
-        Run day
-        <span className="rf-hint">Reflection runs once a week. A week with nothing new costs nothing.</span>
-        <select className="ma-input" value={day} onChange={(e) => setDay(Number(e.target.value))}>
-          {DAYS.map((name, index) => <option key={name} value={index}>{name}</option>)}
-        </select>
-      </label>
-      <label className="rf-label">
-        Run time
-        <span className="rf-hint">{timezone}</span>
-        <input className="ma-input" type="time" value={time} onChange={(e) => setTime(e.target.value)} />
-      </label>
+      <div className="rf-intro">
+        <h2>Settings</h2>
+        <p>Choose when Reflection reviews the backlog and which agent it uses.</p>
+      </div>
+      <section className="rf-form-section" aria-labelledby="rf-schedule-heading">
+        <h3 id="rf-schedule-heading">Weekly schedule</h3>
+        <p className="rf-hint">Reflection skips weeks with nothing new to review.</p>
+        <div className="rf-schedule-fields">
+          <label className="rf-label">
+            Run day
+            <select className="ma-input" value={day} onChange={(e) => setDay(Number(e.target.value))}>
+              {DAYS.map((name, index) => <option key={name} value={index}>{name}</option>)}
+            </select>
+          </label>
+          <label className="rf-label">
+            Run time
+            <input className="ma-input" type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+            <span className="rf-hint">{timezone}</span>
+          </label>
+        </div>
+      </section>
+      <section className="rf-form-section" aria-labelledby="rf-agent-heading">
+        <h3 id="rf-agent-heading">Background agent</h3>
+        <label className="rf-label">
+          <span className="rf-hint">Automatic follows the background-agent order in Möbius Settings.</span>
+          <select className="ma-input" value={agent} aria-label="Background agent"
+            disabled={agentStatus !== 'ready'} onChange={(e) => setAgent(e.target.value)}>
+            <option value="">Automatic (your background agents)</option>
+            {agent && !models.some(group => group.models.some(model => `${group.provider}:${model.id}` === agent))
+              && <option value={agent}>{agent.slice(agent.indexOf(':') + 1) || agent.split(':')[0]} (saved choice)</option>}
+            {models.map((group) => (
+              <optgroup key={group.provider} label={PROVIDERS[group.provider]}>
+                {group.models.map((m) => <option key={m.id} value={`${group.provider}:${m.id}`}>{m.name || m.id}</option>)}
+              </optgroup>
+            ))}
+          </select>
+        </label>
+        {agentStatus === 'loading' && <p className="rf-quiet" role="status">Loading your agent settings…</p>}
+        {agentStatus === 'error' && <div className="rf-row" role="status">
+          <p className="rf-quiet">Could not load your saved agent.</p>
+          <button type="button" className="ma-btn ma-btn-ghost" onClick={() => setAgentAttempt(n => n + 1)}>Retry</button>
+        </div>}
+      </section>
       <div className="rf-row">
-        <button type="button" className="ma-btn ma-btn-primary" onClick={save} disabled={busy}>Save</button>
-        <button type="button" className="ma-btn ma-btn-secondary" onClick={runNow} disabled={busy || running || !pendingCount}>
+        <button type="button" className="ma-btn" onClick={save} disabled={busy || agentStatus !== 'ready'}>Save settings</button>
+        <button type="button" className="ma-btn" onClick={runNow} disabled={busy || running || !pendingCount}>
           <Play /> {running ? 'Running' : `Run now${pendingCount ? ` (${pendingCount} waiting)` : ''}`}
         </button>
         <span className="rf-status" role="status">{status}</span>
@@ -514,10 +586,52 @@ function Settings({ appId, token, schedule, pendingCount, running, onChange }) {
 export default function App({ appId, token }) {
   const [tab, setTab] = useState('reports')
   const [openId, setOpenId] = useState(null)
+  const [shown, setShown] = useState({})
   const [data, failed, reload, loadReport] = useData(appId, token)
+  const scroll = useRef(null)
+  const positions = useRef({})
+  const tabs = useRef({})
+  const backTarget = useRef(null)
   useEffect(() => { if (data || failed) window.mobius?.signal?.('app_ready') }, [data, failed])
 
   const open = data?.runs.find((run) => run.id === openId)
+  const page = open ? open.id : tab
+  useLayoutEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = positions.current[page] ?? 0
+    if (!openId && backTarget.current) {
+      // The list remounts after the reader; restore a keyboard user's anchor.
+      const target = Array.from(scroll.current?.querySelectorAll('[data-rf-focus]') || [])
+        .find(node => node.dataset.rfFocus === backTarget.current)
+      target?.focus({ preventScroll: true })
+      backTarget.current = null
+    }
+  }, [page, openId])
+
+  const rememberPosition = () => {
+    if (scroll.current) positions.current[page] = scroll.current.scrollTop
+  }
+  const pickTab = (next) => {
+    if (next === tab) return
+    rememberPosition()
+    setTab(next)
+  }
+  const tabKey = (event, index) => {
+    const count = TABS.length
+    const next = event.key === 'ArrowRight' ? (index + 1) % count
+      : event.key === 'ArrowLeft' ? (index + count - 1) % count
+        : event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 : null
+    if (next === null) return
+    event.preventDefault()
+    const id = TABS[next][0]
+    pickTab(id)
+    tabs.current[id]?.focus()
+  }
+  const openRun = (run) => {
+    rememberPosition()
+    backTarget.current = document.activeElement?.dataset.rfFocus || null
+    setOpenId(run.id)
+  }
+
   let body
   if (!data) {
     body = failed
@@ -525,44 +639,57 @@ export default function App({ appId, token }) {
         <div className="ma-empty">
           <div className="ma-empty-title">Couldn’t load Reflection</div>
           <p className="ma-empty-text">Check your connection and try again.</p>
-          <button type="button" className="ma-btn ma-btn-secondary" onClick={reload}><Reload /> Try again</button>
+          <button type="button" className="ma-btn" onClick={reload}><Reload /> Try again</button>
         </div>
       )
       : <p className="rf-loading" role="status">Loading…</p>
   } else if (open) {
-    body = <Report run={open} loadReport={loadReport} onBack={() => { setOpenId(null); reload() }} />
+    body = <Report run={open} loadReport={loadReport} backLabel={tab === 'backlog' ? 'Backlog' : 'Reports'}
+      onBack={() => { setOpenId(null); reload() }} />
+  } else if (tab === 'reports') {
+    body = <>
+      <div className="rf-intro"><h2>Reports</h2><p>What Reflection investigated and what it found.</p></div>
+      <Reports runs={data.runs} rows={data.rows} onOpen={openRun} />
+    </>
+  } else if (tab === 'backlog') {
+    body = <>
+      <div className="rf-intro"><h2>Backlog</h2><p>Review proposed fixes, see what is waiting, and revisit resolved issues.</p></div>
+      <Backlog runs={data.runs} rows={data.rows} runTime={slotLabel(scheduleSlot(data.schedule))} proposalsChat={data.proposalsChat}
+        onOpen={openRun} shown={shown} onShowMore={(key, limit) => setShown(current => ({ ...current, [key]: limit }))} />
+    </>
   } else {
-    const pendingCount = data.rows.filter((row) => !row.outcome).length
-    body = (
-      <>
-        <div className="ma-seg" role="tablist" aria-label="View">
-          {TABS.map(([id, label]) => (
-            <button key={id} type="button" role="tab" id={`rf-tab-${id}`} aria-controls="rf-panel"
-              aria-selected={tab === id} className={`ma-seg-btn${tab === id ? ' is-active' : ''}`} onClick={() => setTab(id)}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <div role="tabpanel" id="rf-panel" aria-labelledby={`rf-tab-${tab}`}>
-          {tab === 'reports' && <Reports runs={data.runs} rows={data.rows} onOpen={(run) => setOpenId(run.id)} />}
-          {tab === 'backlog' && (
-            <Backlog runs={data.runs} rows={data.rows} runTime={slotLabel(scheduleSlot(data.schedule))} proposalsChat={data.proposalsChat}
-              onOpen={(run) => setOpenId(run.id)} />
-          )}
-          {tab === 'settings' && (
-            <Settings appId={appId} token={token} schedule={data.schedule} pendingCount={pendingCount}
-              running={data.runs.some((run) => run.running)} onChange={reload} />
-          )}
-        </div>
-      </>
-    )
+    body = <Settings appId={appId} token={token} schedule={data.schedule}
+      pendingCount={data.rows.filter((row) => !row.outcome).length}
+      running={data.runs.some((run) => run.running)} onChange={reload} />
   }
 
   return (
     <div className="ma-root">
       <style>{CSS}</style>
       <Header appId={appId} status={data && statusLine(data)} />
-      <main className="rf-page">{body}</main>
+      <main className="rf-page">
+        {data && !open && (
+          <div className="rf-tabs">
+            <div className="ma-seg" role="tablist" aria-label="View">
+              {TABS.map(([id, label], index) => (
+                <button key={id} type="button" role="tab" id={`rf-tab-${id}`} aria-controls="rf-panel"
+                  ref={node => { tabs.current[id] = node }}
+                  tabIndex={tab === id ? 0 : -1} aria-selected={tab === id}
+                  className={`ma-seg-btn${tab === id ? ' is-active' : ''}`}
+                  onKeyDown={event => tabKey(event, index)} onClick={() => pickTab(id)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <div ref={scroll} className="rf-scroll" tabIndex={0} aria-label="Reflection content">
+          <div className="rf-content" role={data && !open ? 'tabpanel' : undefined}
+            id={data && !open ? 'rf-panel' : undefined} aria-labelledby={data && !open ? `rf-tab-${tab}` : undefined}>
+            {body}
+          </div>
+        </div>
+      </main>
     </div>
   )
 }
