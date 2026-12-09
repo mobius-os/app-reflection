@@ -584,7 +584,11 @@ function Settings({ appId, token, schedule, pendingCount, running, onChange }) {
 }
 
 export default function App({ appId, token }) {
-  const [tab, setTab] = useState('reports')
+  const nav = window.mobius?.nav
+  const [tab, setTab] = useState(() => {
+    const saved = typeof nav?.setLocation === 'function' ? nav.location?.tab : null
+    return TABS.some(([id]) => id === saved) ? saved : 'reports'
+  })
   const [openId, setOpenId] = useState(null)
   const [shown, setShown] = useState({})
   const [data, failed, reload, loadReport] = useData(appId, token)
@@ -592,6 +596,7 @@ export default function App({ appId, token }) {
   const positions = useRef({})
   const tabs = useRef({})
   const backTarget = useRef(null)
+  useEffect(() => { nav?.setLocation?.({ tab }) }, [nav, tab])
   useEffect(() => { if (data || failed) window.mobius?.signal?.('app_ready') }, [data, failed])
 
   const open = data?.runs.find((run) => run.id === openId)
