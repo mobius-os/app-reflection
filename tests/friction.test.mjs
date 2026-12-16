@@ -186,3 +186,30 @@ test('a positive listing supersedes absence across a later listing outage withou
   assert.equal(older.fields('old', false).hasReport, false)
   assert.equal(older.fields('old', null).hasReport, false)
 })
+
+test('a slower read cannot replace a newer report with an earlier miss', async () => {
+  const older = createOlderReports()
+  let release
+  const first = older.read('old', () => new Promise(resolve => { release = resolve }))
+  const loaded = await older.read('old', async () => '# New report')
+  release(null)
+  assert.deepEqual(await first, loaded)
+  assert.deepEqual(older.fields('old', null), loaded)
+})
+
+test('a negative listing invalidates an outstanding read for that run only', async () => {
+  const older = createOlderReports()
+  const pending = older.read('old', async () => '# Removed')
+  const other = older.read('other', async () => '# Other')
+  const absent = older.fields('old', false)
+  assert.deepEqual(await pending, absent)
+  assert.deepEqual(older.fields('old', null), absent)
+  assert.equal((await other).report, '# Other')
+})
+
+test('a newly listed report does not inherit the previous report’s read failure', async () => {
+  const older = createOlderReports()
+  await older.read('old', async () => { throw new Error('offline') })
+  older.fields('old', false)
+  assert.deepEqual(older.fields('old', true), { report: undefined, hasReport: true, reportError: false })
+})

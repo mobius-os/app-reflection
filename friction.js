@@ -34,10 +34,14 @@ export function frictionRows(frictionText, outcomesText, runs = []) {
 export function createOlderReports() {
   const texts = new Map()
   const failed = new Set()
+  const pending = new Map()
   function fields(runId, listed) {
     // Remember listing changes even if the next listing or read is unavailable.
-    if (listed === false) texts.set(runId, null)
-    else if (listed === true && texts.get(runId) === null) texts.delete(runId)
+    if (listed === false) {
+      pending.delete(runId)
+      failed.delete(runId)
+      texts.set(runId, null)
+    } else if (listed === true && texts.get(runId) === null) texts.delete(runId)
     const known = texts.get(runId)
     // Without a listing or a read, assume a report exists so its outcomes stay.
     if (!(listed ?? known !== null)) return { report: null, hasReport: false, reportError: false }
@@ -47,11 +51,18 @@ export function createOlderReports() {
   // `readText` resolves the text or null for no report, and throws when the
   // read could not answer.
   async function read(runId, readText) {
+    // A retry or a listing that removes the report supersedes this read.
+    // Even its caller must receive current fields, not the stale result.
+    const request = Symbol()
+    pending.set(runId, request)
     failed.delete(runId)
     try {
-      texts.set(runId, await readText())
+      const text = await readText()
+      if (pending.get(runId) === request) texts.set(runId, text)
     } catch {
-      failed.add(runId)
+      if (pending.get(runId) === request) failed.add(runId)
+    } finally {
+      if (pending.get(runId) === request) pending.delete(runId)
     }
     return fields(runId, null)
   }
