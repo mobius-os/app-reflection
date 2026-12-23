@@ -1,7 +1,7 @@
 // Reflection: each run's report (with its chat), the friction backlog and the
 // weekly proposals chat where the owner approves fixes, and when and with
 // which agent it runs.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { ArrowLeft, Chat, ChevronRight, Lightbulb, Play, Reload } from '@openai/apps-sdk-ui/components/Icon'
@@ -222,6 +222,7 @@ function useData(appId, token) {
   const [failed, setFailed] = useState(false)
   const [olderReports] = useState(createOlderReports)
   const load = useCallback(async () => {
+    const refresh = olderReports.start()
     try {
       const [chatsResponse, friction, outcomes, schedules, saved] = await Promise.all([
         api(token, '/api/app-chats'),
@@ -236,14 +237,15 @@ function useData(appId, token) {
         .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
       const recent = await Promise.all(ordered.slice(0, RECENT_REPORTS)
         .map((chat) => readText(appId, token, `reports/${chat.id}.md`)))
+      if (!olderReports.applyRefresh(refresh)) return
       // Older runs are built after every await, so an on-demand read that
       // settled meanwhile is included rather than overwritten.
       const runs = ordered.map((chat, index) => (index < RECENT_REPORTS
         ? { ...chat, report: recent[index], hasReport: Boolean(recent[index]) }
-        : { ...chat, ...olderReports.fields(chat.id, saved ? saved.has(`${chat.id}.md`) : null) }))
+        : { ...chat, ...olderReports.fields(chat.id, saved ? saved.has(`${chat.id}.md`) : null, refresh) }))
       const schedule = schedules.find((s) => s.id === Number(appId)) || null
       const proposalsChat = chats.find(isProposalsChat) || null
-      setData({ runs, rows: frictionRows(friction, outcomes, runs), schedule, proposalsChat })
+      setData({ runs, friction, outcomes, schedule, proposalsChat })
       setFailed(false)
     } catch {
       setFailed(true)
@@ -269,7 +271,11 @@ function useData(appId, token) {
     const timer = setInterval(load, 15000)
     return () => clearInterval(timer)
   }, [running, load])
-  return [data, failed, load, loadReport]
+  // Joined here so that a report read on demand updates the backlog too.
+  const view = useMemo(() => data && {
+    ...data, rows: frictionRows(data.friction, data.outcomes, data.runs),
+  }, [data])
+  return [view, failed, load, loadReport]
 }
 
 function statusLine({ runs, rows, schedule }) {

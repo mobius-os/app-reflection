@@ -44,13 +44,34 @@ const CLOSED_STAGES = new Set(['declined', 'implemented', 'activated', 'verified
 // the view offers to retry. A successful reports listing (`listed` true or
 // false; null when unavailable) owns presence, so a remembered "no report"
 // gives way to a report listed later.
+// Refreshes and reads overlap, so each takes a number when it starts, and an
+// answer never overrules one requested after it.
 export function createOlderReports() {
   const texts = new Map()
   const failed = new Set()
-  function fields(runId, listed) {
+  const newestRead = new Map()
+  const lastListed = new Map()
+  let lastStarted = 0
+  let lastApplied = 0
+  const start = () => ++lastStarted
+  // False when a refresh started later has already been applied.
+  function applyRefresh(refresh) {
+    if (refresh < lastApplied) return false
+    lastApplied = refresh
+    return true
+  }
+  // `refresh` is the one that requested the listing `listed` comes from.
+  function fields(runId, listed, refresh) {
+    if (refresh < newestRead.get(runId)) listed = null
     // Remember listing changes even if the next listing or read is unavailable.
-    if (listed === false) texts.set(runId, null)
-    else if (listed === true && texts.get(runId) === null) texts.delete(runId)
+    if (listed === false) {
+      newestRead.delete(runId)
+      failed.delete(runId)
+      texts.set(runId, null)
+    } else if (listed === true) {
+      lastListed.set(runId, refresh)
+      if (texts.get(runId) === null) texts.delete(runId)
+    }
     const known = texts.get(runId)
     // Without a listing or a read, assume a report exists so its outcomes stay.
     if (!(listed ?? known !== null)) return { report: null, hasReport: false, reportError: false }
@@ -60,15 +81,24 @@ export function createOlderReports() {
   // `readText` resolves the text or null for no report, and throws when the
   // read could not answer.
   async function read(runId, readText) {
+    // A retry or a later listing without the report supersedes this read.
+    // Even its caller must receive current fields, not the stale result.
+    const request = start()
+    newestRead.set(runId, request)
     failed.delete(runId)
     try {
-      texts.set(runId, await readText())
+      const text = await readText()
+      if (newestRead.get(runId) === request) {
+        // The report was listed after this read missed it, so offer a retry.
+        if (text === null && request < lastListed.get(runId)) failed.add(runId)
+        else texts.set(runId, text)
+      }
     } catch {
-      failed.add(runId)
+      if (newestRead.get(runId) === request) failed.add(runId)
     }
     return fields(runId, null)
   }
-  return { fields, read }
+  return { start, applyRefresh, fields, read }
 }
 
 // A chat the weekly job opened (the app's other chats are not runs).
