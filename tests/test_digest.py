@@ -19,6 +19,12 @@ TODAY = date(2026, 11, 28)
 EVERY_CHAT = digest.owner_chat_filter(app_chats=[])
 
 
+@pytest.fixture(autouse=True)
+def _no_real_notes(tmp_path, monkeypatch):
+  # `notes_reviewed` scans the notes directory; never the real one.
+  monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+
+
 def _note(notes_dir, chat_id, days_before_today):
   note = notes_dir / chat_id / "index.md"
   note.parent.mkdir(parents=True, exist_ok=True)
@@ -128,8 +134,8 @@ def test_started_keeps_the_review_cursor_it_already_has(tmp_path):
   [listed] = _listed(tmp_path, notes_dir, TODAY)
   digest.notes_reviewed(tmp_path, listed["modified"], "a")
   state = digest.started(tmp_path, TODAY)
-  assert state == {"last_digest": TODAY.isoformat(),
-                   "notes_reviewed_through": {"modified": listed["modified"], "chat_id": "a"}}
+  assert state["last_digest"] == TODAY.isoformat()
+  assert state["notes_reviewed_through"] == {"modified": listed["modified"], "chat_id": "a"}
 
 
 # Only owner work counts: the platform's chat metadata, never a title, decides.
@@ -220,3 +226,77 @@ def test_owner_roster_reads_every_recents_and_archived_page():
   }
   roster = digest._drawer_pages(lambda path: pages[path])
   assert sorted(chat["id"] for chat in roster) == ["a", "b", "c", "d", "e"]
+
+
+def _grow(note, extra):
+  note.write_text(note.read_text() + extra)
+
+
+def _note_with_digest(notes_dir, chat_id, days, entries):
+  note = _note(notes_dir, chat_id, days)
+  note.write_text("## Summary\nx\n\n## Digest\n" + "".join(entries))
+  at = (digest.datetime.combine(TODAY, digest.datetime.min.time(), digest.UTC)
+        - timedelta(days=days)).timestamp()
+  os.utime(note, (at, at))
+  return note
+
+
+def test_a_reviewed_note_is_read_again_only_from_what_was_added(tmp_path):
+  notes_dir = tmp_path / "notes"
+  note = _note_with_digest(notes_dir, "a", 3, ["First entry.\n"])
+  digest.started(tmp_path, TODAY - timedelta(days=7))
+  [listed] = _listed(tmp_path, notes_dir, TODAY)
+  assert listed["digest_from"] == 0
+  digest.notes_reviewed(tmp_path, listed["modified"], "a", notes_dir)
+
+  _grow(note, "Second entry.\n")
+  [again] = _listed(tmp_path, notes_dir, TODAY)
+
+  assert again["new_digest_chars"] == len("Second entry.\n")
+  shown = digest.read_note(tmp_path, "a", notes_dir)
+  assert "Second entry." in shown and "First entry." not in shown
+  assert shown.startswith("## Summary")  # The summary is always shown whole.
+
+
+def test_a_rewritten_digest_is_read_from_the_start(tmp_path):
+  notes_dir = tmp_path / "notes"
+  note = _note_with_digest(notes_dir, "a", 3, ["First entry.\n"])
+  digest.started(tmp_path, TODAY - timedelta(days=7))
+  [listed] = _listed(tmp_path, notes_dir, TODAY)
+  digest.notes_reviewed(tmp_path, listed["modified"], "a", notes_dir)
+
+  note.write_text("## Summary\nx\n\n## Digest\nA different first entry.\nSecond.\n")
+  os.utime(note, None)
+
+  [again] = _listed(tmp_path, notes_dir, TODAY)
+  assert again["digest_from"] == 0
+  assert "A different first entry." in digest.read_note(tmp_path, "a", notes_dir)
+
+
+def test_a_damaged_note_does_not_stop_the_digest(tmp_path):
+  notes_dir = tmp_path / "notes"
+  note = _note_with_digest(notes_dir, "a", 3, ["First entry.\n"])
+  note.write_bytes(note.read_bytes() + b"\xff\n")
+  assert [listed["chat_id"] for listed in _listed(tmp_path, notes_dir, TODAY)] == ["a"]
+
+
+def test_sections_after_the_digest_do_not_make_reviewed_entries_new_again(tmp_path):
+  # The platform inserts each entry before a note's trailing sections.
+  def layout(*entries):
+    return ("---\ntype: chat\n---\n\n## Summary\n\nMentions ## Digest in passing.\n\n"
+            "## Digest\n\n" + "\n\n".join(entries)
+            + "\n\n## Facts & intent\n\nA fact.\n\n## Related\n\nA link.\n")
+  first, second = "### 2026-11-24 10:00 UTC\n\nFirst entry.", "### 2026-11-27 10:00 UTC\n\nSecond entry."
+  notes_dir = tmp_path / "notes"
+  note = _note(notes_dir, "a", 3)
+  note.write_text(layout(first))
+  digest.started(tmp_path, TODAY - timedelta(days=7))
+  [listed] = _listed(tmp_path, notes_dir, TODAY)
+  digest.notes_reviewed(tmp_path, listed["modified"], "a", notes_dir)
+
+  note.write_text(layout(first, second))
+
+  assert _listed(tmp_path, notes_dir, TODAY)[0]["digest_from"] > 0
+  shown = digest.read_note(tmp_path, "a", notes_dir)
+  assert "Second entry." in shown and "First entry." not in shown
+  assert "in passing." in shown and "A fact." in shown and "A link." in shown

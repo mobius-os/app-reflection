@@ -94,6 +94,9 @@ print("running" if any(c.get("id") == sys.argv[1] and c.get("running") for c in 
 
 start_weekly_digest() {
   local due content cid reply chat_id outcome
+  # Close proposals nothing has repeated for four weeks, so the digest counts
+  # and re-checks only live ones. A failure here never blocks the digest.
+  python3 "$HERE/friction_queue.py" lapse "$STORAGE" "$(date -u +%F)" >/dev/null || true
   # Reflection's own chats (runs, the proposals chat, their helpers) are not
   # owner work. An app token can read only these; digest.py explains the rest.
   due="$(get /api/app-chats \

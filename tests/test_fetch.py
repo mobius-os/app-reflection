@@ -343,3 +343,18 @@ def test_an_unreadable_chat_list_does_not_end_the_wait(tmp_path, api):
   _run(tmp_path, base_url)
 
   assert time.monotonic() - started >= 1
+
+
+def test_a_proposal_idle_for_four_weeks_lapses_instead_of_opening_the_digest(tmp_path, api):
+  base_url, requests = api
+  storage = tmp_path / "apps" / "7"
+  storage.mkdir(parents=True)
+  (storage / "outcomes.jsonl").write_text(json.dumps({
+    "kind": "proposal", "friction_id": "skill-x", "outcome": "asked", "reference": "chat c1",
+    "note": "First.", "at": f"{date.today() - timedelta(days=40)}T06:00:00+00:00"}) + "\n")
+
+  result = _run(tmp_path, base_url)
+
+  assert result.returncode == 0, result.stderr
+  assert requests == []
+  assert json.loads((storage / "outcomes.jsonl").read_text().splitlines()[-1])["stage"] == "lapsed"

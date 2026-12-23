@@ -130,6 +130,7 @@ const STAGE_LABELS = {
   activated: 'Live',
   verified: 'Verified',
   resolved: 'Resolved since',
+  lapsed: 'Lapsed',
 }
 const PROVIDERS = { claude: 'Claude', codex: 'Codex' }
 const TABS = [['reports', 'Reports'], ['backlog', 'Backlog'], ['settings', 'Settings']]
@@ -352,7 +353,7 @@ function Report({ run, onBack, backLabel, loadReport }) {
 }
 
 function runTag(run, proposals) {
-  if (run.awaiting_owner) return <span className="rf-tag is-accent">Needs your answer</span>
+  if (run.needs_owner ?? run.awaiting_owner) return <span className="rf-tag is-accent">Needs your answer</span>
   if (run.running) return <span className="rf-tag">Working</span>
   if (!run.report && !run.hasReport) return <span className="rf-tag">No report</span>
   if (proposals.has(run.id)) return <span className="rf-tag is-accent">Fix proposed</span>
@@ -413,7 +414,7 @@ function ProposalsChatLink({ chat }) {
   return (
     <div className="rf-proposals">
       <button type="button" className="ma-btn" onClick={() => openFullChat(chat.id)}><Chat /> Open proposals chat</button>
-      {chat.awaiting_owner && <span className="rf-tag is-accent">Needs your answer</span>}
+      {(chat.needs_owner ?? chat.awaiting_owner) && <span className="rf-tag is-accent">Needs your answer</span>}
     </div>
   )
 }
