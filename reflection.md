@@ -192,6 +192,9 @@ against current source that the problem still exists, until the card is full:
 
 - Already fixed by another change: record `resolved`, with that change as the
   reference, and leave it off the card.
+- Nothing has repeated for four weeks: the job has already closed it as
+  `lapsed` (not declined). If new friction joins a lapsed proposal, publishing
+  that outcome reopens it as `revised`.
 - The evidence changes the fix: record `revised`, and offer the revised fix.
 - Several proposals share one fix: offer it once and name every proposal ID.
 
@@ -210,10 +213,13 @@ Archived; if it fails, stop rather than pass a partial list, because a chat
 missing from the list is skipped for good. The owner's chat list is the
 authority on which chats are owner work:
 it leaves out delegated helpers and app chats, Reflection's own included, so
-read only what `notes` lists. Read each one's Summary and Digest sections, and
-look for a procedure agents keep redoing by hand across several different
-chats: the same steps, lookups, or throwaway scripts each time. Pending
-friction can show the same pattern. Then record the `through` of the last
+read only what `notes` lists. Read each one with
+
+    python3 "$APP_SOURCE_DIR/digest.py" read "$APP_STORAGE_DIR" <chat_id>
+
+which leaves out the Digest entries you read at its last review. Look for a procedure agents keep redoing by hand across several
+different chats: the same steps, lookups, or throwaway scripts each time.
+Pending friction can show the same pattern. Then record the `through` of the last
 note you finished (or the top-level `through` when you read them all or none
 was listed), so the review also passes the notes that were not owner work.
 Skip this when the top-level `through` is null: nothing changed.
@@ -248,8 +254,10 @@ pointer, not a second skill. Choose the lightest form that holds the work:
   constitution directly: it is scoped, visible in the Skills app, and leaves
   with the app.
 
-Give each idea worth asking about a proposal ID before it goes on the card,
-so its decision is recorded like any other:
+If `friction_queue.py proposals` already lists the idea as `lapsed`, record
+`revised` on that one, citing the new chats. Otherwise give each idea worth
+asking about a proposal ID before it goes on the card, so its decision is
+recorded like any other:
 
     python3 "$APP_SOURCE_DIR/friction_queue.py" propose "$APP_STORAGE_DIR" \
       <short-id> "<chat ids it was seen in>" "<what to build, which form, and why>"

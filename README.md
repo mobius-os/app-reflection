@@ -15,11 +15,11 @@ Möbius learns from the friction its agents actually hit.
    is sent. Problems already fixed since are reported too.
 4. **Then it brings the proposals to you.** In one Reflection proposals
    chat in your chat list, it re-checks every open proposal against current
-   source, drops the ones fixed since, and looks through the week's chats for
-   work agents keep redoing by hand that a skill, a tool, or an app could take
-   over. One card lists the most valuable; select the ones to make, and that
-   chat makes them. Each week's card replaces the last; a missed week catches
-   up on the next run.
+   source, drops the ones fixed since or not repeated for four weeks, and
+   looks through the week's chats for work agents keep redoing by hand that a
+   skill, a tool, or an app could take over. One card lists the most valuable;
+   select the ones to make, and that chat makes them. Each week's card
+   replaces the last; a missed week catches up on the next run.
 
 The app has three tabs: **Reports** (each run's report with its chat),
 **Backlog** (waiting, fixes proposed with a link to the proposals chat, done,

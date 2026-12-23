@@ -211,3 +211,14 @@ test('a positive listing supersedes absence across a later listing outage withou
   assert.equal(older.fields('old', false).hasReport, false)
   assert.equal(older.fields('old', null).hasReport, false)
 })
+
+test('a lapsed proposal leaves the proposed fixes until it recurs', () => {
+  const friction = line({ id: 'a', friction: 'a' })
+  const asked = line({ friction_id: 'a', outcome: 'asked', run: 'r' })
+  const lapsed = line({ kind: 'proposal_event', proposal_id: 'a', stage: 'lapsed' })
+  const reopened = line({ kind: 'proposal_event', proposal_id: 'a', stage: 'revised' })
+  const runs = [{ id: 'r', report: '# R' }]
+  const sections = (outcomes) => backlogSections(frictionRows(friction, outcomes, runs), [])
+  assert.deepEqual(sections([asked, lapsed].join('\n')).decision, [])
+  assert.deepEqual(sections([asked, lapsed, reopened].join('\n')).decision.map((row) => row.id), ['a'])
+})

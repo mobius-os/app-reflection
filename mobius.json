@@ -1,7 +1,7 @@
 {
   "id": "reflection",
   "name": "Reflection",
-  "version": "4.2.0",
+  "version": "4.3.0",
   "description": "Agents log friction as it happens; once a week Reflection investigates what is new, reports, and brings proposed fixes and repeated-work ideas to you in one chat, and makes the ones you approve.",
   "author": "mobius-os",
   "license": "MIT",
