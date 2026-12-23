@@ -37,6 +37,7 @@ export function createOlderReports() {
   const texts = new Map()
   const failed = new Set()
   const newestRead = new Map()
+  const lastListed = new Map()
   let lastStarted = 0
   let lastApplied = 0
   const start = () => ++lastStarted
@@ -54,7 +55,10 @@ export function createOlderReports() {
       newestRead.delete(runId)
       failed.delete(runId)
       texts.set(runId, null)
-    } else if (listed === true && texts.get(runId) === null) texts.delete(runId)
+    } else if (listed === true) {
+      lastListed.set(runId, refresh)
+      if (texts.get(runId) === null) texts.delete(runId)
+    }
     const known = texts.get(runId)
     // Without a listing or a read, assume a report exists so its outcomes stay.
     if (!(listed ?? known !== null)) return { report: null, hasReport: false, reportError: false }
@@ -71,7 +75,11 @@ export function createOlderReports() {
     failed.delete(runId)
     try {
       const text = await readText()
-      if (newestRead.get(runId) === request) texts.set(runId, text)
+      if (newestRead.get(runId) === request) {
+        // The report was listed after this read missed it, so offer a retry.
+        if (text === null && request < lastListed.get(runId)) failed.add(runId)
+        else texts.set(runId, text)
+      }
     } catch {
       if (newestRead.get(runId) === request) failed.add(runId)
     }

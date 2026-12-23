@@ -256,3 +256,14 @@ test('a refresh is applied unless one started later already was', () => {
   assert.equal(older.applyRefresh(first), false)
   assert.equal(older.applyRefresh(third), true)
 })
+
+test('a read that missed a report listed since then offers a retry', async () => {
+  const older = createOlderReports()
+  let release
+  const reading = older.read('old', () => new Promise(resolve => { release = resolve }))
+  older.fields('old', true, older.start())
+  release(null)
+  assert.deepEqual(await reading, { report: undefined, hasReport: true, reportError: true })
+  assert.equal((await older.read('old', async () => '# Report')).report, '# Report')
+  assert.equal((await older.read('old', async () => null)).hasReport, false)
+})
