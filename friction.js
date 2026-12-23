@@ -31,14 +31,27 @@ export function frictionRows(frictionText, outcomesText, runs = []) {
 // the view offers to retry. A successful reports listing (`listed` true or
 // false; null when unavailable) owns presence, so a remembered "no report"
 // gives way to a report listed later.
+// Refreshes and reads overlap, so each takes a number when it starts, and an
+// answer never overrules one requested after it.
 export function createOlderReports() {
   const texts = new Map()
   const failed = new Set()
-  const pending = new Map()
-  function fields(runId, listed) {
+  const newestRead = new Map()
+  let lastStarted = 0
+  let lastApplied = 0
+  const start = () => ++lastStarted
+  // False when a refresh started later has already been applied.
+  function applyRefresh(refresh) {
+    if (refresh < lastApplied) return false
+    lastApplied = refresh
+    return true
+  }
+  // `refresh` is the one that requested the listing `listed` comes from.
+  function fields(runId, listed, refresh) {
+    if (refresh < newestRead.get(runId)) listed = null
     // Remember listing changes even if the next listing or read is unavailable.
     if (listed === false) {
-      pending.delete(runId)
+      newestRead.delete(runId)
       failed.delete(runId)
       texts.set(runId, null)
     } else if (listed === true && texts.get(runId) === null) texts.delete(runId)
@@ -51,22 +64,20 @@ export function createOlderReports() {
   // `readText` resolves the text or null for no report, and throws when the
   // read could not answer.
   async function read(runId, readText) {
-    // A retry or a listing that removes the report supersedes this read.
+    // A retry or a later listing without the report supersedes this read.
     // Even its caller must receive current fields, not the stale result.
-    const request = Symbol()
-    pending.set(runId, request)
+    const request = start()
+    newestRead.set(runId, request)
     failed.delete(runId)
     try {
       const text = await readText()
-      if (pending.get(runId) === request) texts.set(runId, text)
+      if (newestRead.get(runId) === request) texts.set(runId, text)
     } catch {
-      if (pending.get(runId) === request) failed.add(runId)
-    } finally {
-      if (pending.get(runId) === request) pending.delete(runId)
+      if (newestRead.get(runId) === request) failed.add(runId)
     }
     return fields(runId, null)
   }
-  return { fields, read }
+  return { start, applyRefresh, fields, read }
 }
 
 // A chat the daily job opened (the app's other chats are not runs).

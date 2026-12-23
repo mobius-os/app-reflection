@@ -213,3 +213,46 @@ test('a newly listed report does not inherit the previous report’s read failur
   older.fields('old', false)
   assert.deepEqual(older.fields('old', true), { report: undefined, hasReport: true, reportError: false })
 })
+
+test('a listing requested before a read cannot remove the report that read finds', async () => {
+  const older = createOlderReports()
+  const refresh = older.start()
+  let release
+  const reading = older.read('old', () => new Promise(resolve => { release = resolve }))
+  // The listing saw no report, but the read may still find one saved since.
+  assert.deepEqual(older.fields('old', false, refresh), { report: undefined, hasReport: true, reportError: false })
+  release('# New report')
+  const loaded = await reading
+  assert.equal(loaded.report, '# New report')
+  assert.deepEqual(older.fields('old', false, refresh), loaded)
+})
+
+test('a listing requested after a read removes the report, whether or not the read has settled', async () => {
+  const older = createOlderReports()
+  const absent = { report: null, hasReport: false, reportError: false }
+  await older.read('settled', async () => '# Removed')
+  let release
+  const reading = older.read('reading', () => new Promise(resolve => { release = resolve }))
+  const refresh = older.start()
+  assert.deepEqual(older.fields('settled', false, refresh), absent)
+  assert.deepEqual(older.fields('reading', false, refresh), absent)
+  release('# Removed')
+  assert.deepEqual(await reading, absent)
+})
+
+test('a listing requested before a read cannot bring back the report that read missed', async () => {
+  const older = createOlderReports()
+  const refresh = older.start()
+  const missed = await older.read('old', async () => null)
+  assert.deepEqual(older.fields('old', true, refresh), missed)
+  assert.equal(older.fields('old', true, older.start()).hasReport, true)
+})
+
+test('a refresh is applied unless one started later already was', () => {
+  const older = createOlderReports()
+  const [first, second, third] = [older.start(), older.start(), older.start()]
+  // A slow newer refresh does not hold back an older one that finished.
+  assert.equal(older.applyRefresh(second), true)
+  assert.equal(older.applyRefresh(first), false)
+  assert.equal(older.applyRefresh(third), true)
+})
