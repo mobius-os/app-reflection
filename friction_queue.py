@@ -20,6 +20,8 @@ an interrupted report handoff.
       Print the proposals with no recorded decision or closure yet.
   friction_queue.py approved-unfinished <storage-dir>
       Print the approved proposals whose implementation was never recorded.
+  friction_queue.py lapse <storage-dir> <today-utc>
+      Close undecided proposals with no new evidence for four weeks.
   friction_queue.py propose <storage-dir> <proposal-id> <reference> <note>
       Raise a proposal that no friction entry carries (repeated work the weekly
       digest found), backed by the cited chats instead of a report.
@@ -27,7 +29,7 @@ an interrupted report handoff.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 import fcntl
 import json
 import os
@@ -50,7 +52,12 @@ OUTCOMES = {
 # Observations, never inferred authority or an automatic state machine.
 # `resolved` means a later change, not this proposal, already fixed the cause.
 PROPOSAL_STAGES = {"revised", "approved", "declined", "implemented", "activated",
-                   "verified", "resolved"}
+                   "verified", "resolved", "lapsed"}
+# The latest stage of a proposal still waiting for the owner; None is just asked.
+UNDECIDED_STAGES = {None, "revised"}
+# `lapsed` closes a proposal nobody decided and nothing has repeated for this
+# long; it is not a decline, and later friction joined to it reopens it.
+LAPSE_AFTER = timedelta(days=28)
 # Any of these after the latest `approved` means the approved work was carried
 # through or closed; without one, an implementation was interrupted.
 APPROVAL_CLOSING_STAGES = {"implemented", "activated", "verified", "declined", "resolved"}
@@ -135,7 +142,7 @@ def undecided(storage: Path) -> list[dict]:
   """Proposals still waiting for the owner, oldest first (ledger order)."""
   trails = _proposal_trails(storage)
   return [proposal for proposal in _proposal_view(trails)
-          if _latest_stage(trails[proposal["proposal_id"]]) in (None, "revised")]
+          if _latest_stage(trails[proposal["proposal_id"]]) in UNDECIDED_STAGES]
 
 
 def _latest_stage(trail: list[dict]) -> str | None:
@@ -149,14 +156,51 @@ def approved_unfinished(storage: Path) -> list[dict]:
   Derived from the same trail as `undecided`; a re-approval after a closure
   (say, a revised fix approved after `declined`) is outstanding again."""
   trails = _proposal_trails(storage)
-  outstanding = []
-  for proposal in _proposal_view(trails):
-    stages = [record.get("stage") for record in trails[proposal["proposal_id"]]
-              if record.get("kind") == "proposal_event"]
-    approvals = [index for index, stage in enumerate(stages) if stage == "approved"]
-    if approvals and not APPROVAL_CLOSING_STAGES & set(stages[approvals[-1] + 1:]):
-      outstanding.append(proposal)
-  return outstanding
+  return [proposal for proposal in _proposal_view(trails)
+          if _approval_outstanding(trails[proposal["proposal_id"]])]
+
+
+def _approval_outstanding(trail: list[dict]) -> bool:
+  stages = [record.get("stage") for record in trail if record.get("kind") == "proposal_event"]
+  approvals = [index for index, stage in enumerate(stages) if stage == "approved"]
+  return bool(approvals) and not APPROVAL_CLOSING_STAGES & set(stages[approvals[-1] + 1:])
+
+
+def _recorded_on(record: dict) -> date | None:
+  try:
+    return date.fromisoformat(record["at"][:10])
+  except (KeyError, TypeError, ValueError):
+    return None  # One damaged record must not stop every proposal from lapsing.
+
+
+def lapse(storage: Path, today: date) -> list[str]:
+  """Close undecided proposals with no new evidence for `LAPSE_AFTER`.
+
+  Evidence is the proposal's own record, friction joined to it, and any
+  observation recorded on it. Approved work is never lapsed, even when a later
+  run revised its fix: `approved_unfinished` owns it. `today` is a UTC date,
+  like the ledger's."""
+  with (storage / "outcomes.jsonl").open("a+b") as outcomes:
+    fcntl.flock(outcomes, fcntl.LOCK_EX)
+    closed = []
+    for proposal_id, trail in _proposal_trails(storage).items():
+      if _latest_stage(trail) not in UNDECIDED_STAGES or _approval_outstanding(trail):
+        continue
+      evidence = [day for day in map(_recorded_on, trail) if day]
+      if evidence and today - max(evidence) >= LAPSE_AFTER:
+        closed.append(proposal_id)
+    if closed:
+      _append(outcomes, [_event(proposal_id, "lapsed", f"rule:no-new-friction-{today.isoformat()}",
+                                "No new friction or decision for four weeks. Not declined; it "
+                                "reopens if the friction recurs.")
+                         for proposal_id in closed])
+    return closed
+
+
+def _event(proposal_id: str, stage: str, reference: str, note: str) -> dict:
+  return {"kind": "proposal_event", "proposal_id": proposal_id,
+          "stage": stage, "reference": reference, "note": note,
+          "at": datetime.now(UTC).isoformat(timespec="seconds")}
 
 
 def propose(storage: Path, proposal_id: str, reference: str, note: str) -> dict:
@@ -207,9 +251,7 @@ def record_proposal(storage: Path, proposal_id: str, stage: str,
       if (existing.get("kind") == "proposal_event" and existing.get("stage") == stage
           and existing.get("reference") == reference.strip()):
         return existing  # Re-observing the same source is not a new decision.
-    event = {"kind": "proposal_event", "proposal_id": proposal_id,
-             "stage": stage, "reference": reference.strip(), "note": note.strip(),
-             "at": datetime.now(UTC).isoformat(timespec="seconds")}
+    event = _event(proposal_id, stage, reference.strip(), note.strip())
     _append(outcomes, [event])
     return event
 
@@ -244,7 +286,8 @@ def publish(storage: Path, draft: Path, decisions: list[dict]) -> Path:
     if any(friction_id not in remaining for friction_id in ids):
       raise ValueError("an entry was settled by another run; refresh the report and retry")
     joined = [item["proposal_id"] for item in decisions if "proposal_id" in item]
-    if joined and not set(joined) <= _proposal_trails(storage).keys():
+    trails = _proposal_trails(storage)
+    if not set(joined) <= trails.keys():
       raise ValueError("joined proposal_id needs a report-backed asked outcome")
     reports = storage / "reports"
     reports.mkdir(parents=True, exist_ok=True)
@@ -269,6 +312,12 @@ def publish(storage: Path, draft: Path, decisions: list[dict]) -> Path:
                 "note": item["note"].strip(), "at": at, "run": run,
                 **({"proposal_id": item["proposal_id"]} if "proposal_id" in item else {})}
                for item in decisions]
+    # Friction joined to a lapsed proposal puts it back in front of the owner.
+    # Written with the outcomes, so an interrupted run cannot lose it.
+    records += [_event(proposal_id, "revised", f"recurrence:{run}",
+                       "Friction joined after the proposal lapsed, so it is open again.")
+                for proposal_id in dict.fromkeys(joined)
+                if _latest_stage(trails[proposal_id]) == "lapsed"]
     _append(outcomes, records)
     return destination
 
@@ -303,6 +352,13 @@ def main(argv: list[str]) -> int:
     return 0
   if len(argv) == 3 and argv[1] == "approved-unfinished":
     print(json.dumps(approved_unfinished(Path(argv[2])), ensure_ascii=False, indent=1))
+    return 0
+  if len(argv) == 4 and argv[1] == "lapse":
+    try:
+      print(json.dumps(lapse(Path(argv[2]), date.fromisoformat(argv[3]))))
+    except (OSError, ValueError) as exc:
+      print(f"friction_queue: {exc}", file=sys.stderr)
+      return 1
     return 0
   if len(argv) == 6 and argv[1] == "propose":
     try:

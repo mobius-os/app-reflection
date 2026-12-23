@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 import json
 import sys
 from pathlib import Path
@@ -333,3 +334,46 @@ def test_a_digest_proposal_cannot_reuse_a_friction_or_proposal_id(tmp_path, take
   with pytest.raises(ValueError, match="already names"):
     friction_queue.propose(tmp_path, taken, "chat c2", "Again.")
   assert len(friction_queue.proposals(tmp_path)) == 1
+
+
+def test_a_proposal_nothing_repeated_for_four_weeks_lapses_and_reopens_on_recurrence(tmp_path, monkeypatch):
+  _log(tmp_path, *"abc")
+  _publish(tmp_path, monkeypatch, "run-1", *(_decision(i, "asked", f"Fix {i}.") for i in "abc"))
+  # Everything was asked "now"; look at it five weeks on, after "c" repeated.
+  monkeypatch.setenv("CHAT_ID", "run-2")
+  friction_queue.record_proposal(tmp_path, "c", "revised", "report:run-2", "Narrower fix.")
+  friction_queue.record_proposal(tmp_path, "b", "approved", "chat:card", "Approved.")
+  today = datetime.now(UTC).date()
+  assert friction_queue.lapse(tmp_path, today) == []  # Too recent to lapse.
+  later = today + friction_queue.LAPSE_AFTER
+  closed = friction_queue.lapse(tmp_path, later)
+
+  # Approved work is never lapsed, and a lapsed proposal is no longer undecided.
+  assert sorted(closed) == ["a", "c"]
+  assert friction_queue.undecided(tmp_path) == []
+  assert [p["proposal_id"] for p in friction_queue.approved_unfinished(tmp_path)] == ["b"]
+  assert friction_queue.lapse(tmp_path, later) == []  # Nothing more to close.
+
+  # New friction joined to a lapsed proposal puts it back in front of the owner.
+  _log(tmp_path, "d")
+  monkeypatch.setenv("CHAT_ID", "run-3")
+  _publish(tmp_path, monkeypatch, "run-3", {"friction_id": "d", "outcome": "joined",
+                                            "note": "Same cause as a.", "proposal_id": "a"})
+  assert [p["proposal_id"] for p in friction_queue.undecided(tmp_path)] == ["a"]
+
+
+def test_approved_work_whose_fix_was_revised_never_lapses(tmp_path):
+  friction_queue.propose(tmp_path, "skill-x", "chat c1", "First.")
+  friction_queue.record_proposal(tmp_path, "skill-x", "approved", "chat:card", "Approved.")
+  friction_queue.record_proposal(tmp_path, "skill-x", "revised", "report:run-2", "Narrower fix.")
+  later = datetime.now(UTC).date() + friction_queue.LAPSE_AFTER
+  assert friction_queue.lapse(tmp_path, later) == []
+
+
+def test_a_damaged_timestamp_does_not_stop_other_proposals_from_lapsing(tmp_path):
+  friction_queue.propose(tmp_path, "damaged", "chat c1", "First.")
+  ledger = tmp_path / "outcomes.jsonl"
+  ledger.write_text(json.dumps({**json.loads(ledger.read_text()), "at": ""}) + "\n")
+  friction_queue.propose(tmp_path, "idle", "chat c2", "Second.")
+  later = datetime.now(UTC).date() + friction_queue.LAPSE_AFTER
+  assert friction_queue.lapse(tmp_path, later) == ["idle"]

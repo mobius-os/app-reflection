@@ -36,8 +36,12 @@ which. Each caller passes the authoritative list it can read:
       Print {"notes", "through"}: the owner-chat notes changed after the
       cursor, oldest first, each with the `through` position to record once
       it is read; the top-level `through` covers every listed and skipped note.
-  digest.py notes-reviewed <storage-dir> <modified> <chat-id>
-      Advance the cursor to a `through` position from `notes` (never backwards).
+  digest.py read <storage-dir> <chat-id> [--notes-dir D]
+      Print a note without the digest entries read at its last review
+      (`digest_from` in `notes` says where the newer ones start).
+  digest.py notes-reviewed <storage-dir> <modified> <chat-id> [--notes-dir D]
+      Advance the cursor to a `through` position from `notes` (never backwards)
+      and remember how much of each passed note's digest was read.
 """
 
 from __future__ import annotations
@@ -47,9 +51,11 @@ from datetime import UTC, date, datetime, timedelta
 import argparse
 from collections.abc import Callable
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -110,6 +116,37 @@ def _iso(timestamp: float) -> str:
   return datetime.fromtimestamp(timestamp, UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+# The platform's note layout (chat_continuity.py): Summary, Digest, then these.
+_DIGEST_START = re.compile(r"^## Digest[ \t]*$", re.MULTILINE)
+_DIGEST_END = re.compile(r"^## (?:Facts & intent|Related)[ \t]*$", re.MULTILINE)
+
+
+def _read_note(note: Path) -> tuple[str, str, str]:
+  """A note's text before its `## Digest`, that section, and the text after it.
+
+  Only the Digest is appended to and never rewritten, so only it can be read
+  from where the last review stopped."""
+  # A damaged byte in one note must not stop the digest for every chat.
+  text = note.read_text(encoding="utf-8", errors="replace")
+  start = _DIGEST_START.search(text)
+  if not start:
+    return text, "", ""
+  end = _DIGEST_END.search(text, start.end())
+  stop = end.start() if end else len(text)
+  return text[:start.start()], text[start.start():stop], text[stop:]
+
+
+def _digest_from(state: dict, chat_id: str, digest: str) -> int:
+  """Where the unreviewed part of a note's digest starts: after what was read
+  last time, provided that part is still unchanged; otherwise the whole digest."""
+  seen = (state.get("notes_read") or {}).get(chat_id)
+  if (isinstance(seen, dict) and isinstance(seen.get("chars"), int)
+      and 0 < seen["chars"] <= len(digest)
+      and hashlib.sha256(digest[:seen["chars"]].encode()).hexdigest() == seen.get("sha")):
+    return seen["chars"]
+  return 0
+
+
 OwnerChat = Callable[[str], bool]
 
 
@@ -138,7 +175,8 @@ def notes(storage: Path, notes_dir: Path, is_owner_chat: OwnerChat,
   pass it, or one helper's note would keep the digest due every week. So each
   listed note's `through` reaches up to the next listed one, and the
   top-level `through` past every note, listed or skipped."""
-  after = _cursor(_read_state(storage), today or date.today())
+  state = _read_state(storage)
+  after = _cursor(state, today or date.today())
   changed = []
   try:
     entries = list(os.scandir(notes_dir))
@@ -151,7 +189,13 @@ def notes(storage: Path, notes_dir: Path, is_owner_chat: OwnerChat,
     except OSError:
       continue  # A chat directory without a note yet.
     if (modified, entry.name) > after:
-      changed.append({"chat_id": entry.name, "modified": modified, "path": str(note)})
+      try:
+        _before, digest, _after = _read_note(note)
+      except OSError:
+        digest = ""
+      start = _digest_from(state, entry.name, digest)
+      changed.append({"chat_id": entry.name, "modified": modified, "path": str(note),
+                      "digest_from": start, "new_digest_chars": len(digest) - start})
   changed.sort(key=lambda note: (note["modified"], note["chat_id"]))
   listed = []
   for note in changed:
@@ -189,18 +233,46 @@ def started(storage: Path, today: date) -> dict:
     return dict(state)
 
 
-def notes_reviewed(storage: Path, modified: str, chat_id: str) -> dict:
+def notes_reviewed(storage: Path, modified: str, chat_id: str,
+                   notes_dir: Path | None = None) -> dict:
   try:
     datetime.strptime(modified, "%Y-%m-%dT%H:%M:%S.%fZ")
   except ValueError as exc:
     raise ValueError("modified must be a `through` value printed by `notes`") from exc
   if not chat_id.strip():
     raise ValueError("chat_id is required")
+  notes_dir = notes_dir or default_notes_dir()
   with _locked_state(storage) as state:
     current = _cursor(state, date.today())
     if (modified, chat_id) > current:
+      # Remember how much of each passed note's digest was read, so the next
+      # review starts at the entries added since.
+      read = state.setdefault("notes_read", {})
+      try:
+        entries = list(os.scandir(notes_dir))
+      except FileNotFoundError:
+        entries = []
+      for entry in entries:
+        note = Path(entry.path) / "index.md"
+        try:
+          moment = _iso(note.stat().st_mtime)
+          _before, digest, _after = _read_note(note)
+        except OSError:
+          continue
+        if current < (moment, entry.name) <= (modified, chat_id):
+          read[entry.name] = {"chars": len(digest),
+                              "sha": hashlib.sha256(digest.encode()).hexdigest()}
       state["notes_reviewed_through"] = {"modified": modified, "chat_id": chat_id}
     return dict(state)
+
+
+def read_note(storage: Path, chat_id: str, notes_dir: Path) -> str:
+  """A note without the part of its digest that was already reviewed."""
+  before, digest, after = _read_note(notes_dir / chat_id / "index.md")
+  start = _digest_from(_read_state(storage), chat_id, digest)
+  header = (f"(digest entries already reviewed up to character {start}; showing newer ones)\n"
+            if start else "")
+  return before + header + digest[start:] + after
 
 
 def _drawer_pages(fetch: Callable[[str], tuple[list, str | None]]) -> list[dict]:
@@ -272,10 +344,15 @@ def _parser() -> argparse.ArgumentParser:
   command.add_argument("storage", type=Path)
   with_chat_filter(command)
   commands.add_parser("owner-chats")
+  command = commands.add_parser("read")
+  command.add_argument("storage", type=Path)
+  command.add_argument("chat_id")
+  command.add_argument("--notes-dir", type=Path, default=None)
   command = commands.add_parser("notes-reviewed")
   command.add_argument("storage", type=Path)
   command.add_argument("modified")
   command.add_argument("chat_id")
+  command.add_argument("--notes-dir", type=Path, default=None)
   return parser
 
 
@@ -290,10 +367,13 @@ def main(argv: list[str]) -> int:
                 if args.command == "due" else notes(args.storage, notes_dir, is_owner_chat))
     elif args.command == "owner-chats":
       result = _drawer_pages(_mapi_page)
+    elif args.command == "read":
+      print(read_note(args.storage, args.chat_id, args.notes_dir or default_notes_dir()))
+      return 0
     elif args.command == "started":
       result = started(args.storage, args.today)
     else:
-      result = notes_reviewed(args.storage, args.modified, args.chat_id)
+      result = notes_reviewed(args.storage, args.modified, args.chat_id, args.notes_dir)
   except (OSError, ValueError, subprocess.CalledProcessError) as exc:
     print(f"digest: {exc}", file=sys.stderr)
     return 1
