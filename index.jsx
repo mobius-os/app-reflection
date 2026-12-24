@@ -104,6 +104,7 @@ const CSS = `
   /* A picker is as wide as its content; its label row carries the 44px touch height. */
   .ma-input { box-sizing: border-box; width: auto; max-width: 100%; height: 36px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--border);
     background: var(--surface); color: var(--text); font: 14px var(--font); }
+  @media (any-pointer: coarse) { .ma-input { font-size: 16px; } } /* stops iOS zooming in on focus */
   .ma-input:focus { border-color: var(--focus-edge, color-mix(in srgb, var(--text) 40%, var(--border))); }
   .rf-back { margin: 0 0 8px -10px; }
   .rf-report { font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
