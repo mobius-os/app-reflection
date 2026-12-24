@@ -4,7 +4,9 @@ dist/
 node_modules/
 # Manifest static_assets are install-managed (re-fetched from the manifest,
 # tracked in .mobius-static-assets.json), not edited source.
-static/
+static/*
+!static/store/
+!static/store/**
 .mobius-static-assets.json
 # Install/rollback snapshots are not source.
 *.bak
