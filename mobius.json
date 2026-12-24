@@ -69,5 +69,38 @@
       },
       "always_load": true
     }
-  ]
+  ],
+  "store": {
+    "category": "developer",
+    "tagline": "Learns from the snags your agents hit.",
+    "description": "Agents note friction the moment something gets in their way. Once a week, Reflection traces the causes, writes a short report, and asks you before fixing anything.",
+    "keywords": [
+      "reflection",
+      "friction",
+      "self-improvement",
+      "agent feedback",
+      "background agent",
+      "weekly background review",
+      "reports"
+    ],
+    "setup": {
+      "required": true,
+      "scope": "system",
+      "section": "background-agents",
+      "label": "Background agent",
+      "description": "Connect at least one AI provider and set a primary/fallback background model in Möbius Settings. Reflection can override it inside the app.",
+      "fields": [
+        "provider",
+        "model",
+        "fallback"
+      ]
+    },
+    "screenshots": [
+      {
+        "src": "static/store/reflection-screen.webp",
+        "alt": "Reflection app listing four example weekly reports",
+        "label": "Read what Reflection looked into and what it found."
+      }
+    ]
+  }
 }
