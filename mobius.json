@@ -79,7 +79,9 @@
       "friction",
       "self-improvement",
       "agent feedback",
-      "background agent"
+      "background agent",
+      "weekly background review",
+      "reports"
     ],
     "setup": {
       "required": true,
