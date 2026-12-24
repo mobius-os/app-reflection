@@ -15,8 +15,10 @@ const CSS = `
     background: var(--bg); color: var(--text); font-family: var(--font); -webkit-font-smoothing: antialiased; }
   /* One centered 760px column, header included, like Skills and Integrations. */
   .ma-header { flex: 0 0 auto; background: var(--bg); }
-  .ma-header-inner { max-width: 760px; margin-inline: auto; display: flex; align-items: center; gap: 12px; min-height: 48px;
-    padding: max(12px, env(safe-area-inset-top)) 16px 12px; border-bottom: 1px solid var(--border); }
+  .ma-header-inner { position: relative; max-width: 760px; margin-inline: auto; display: flex; align-items: center; gap: 12px; min-height: 48px;
+    padding: max(12px, env(safe-area-inset-top)) 16px 12px; }
+  /* Hairline divider inset to the content column's 16px edge. With tabs below, theirs is the only one. */
+  .ma-header:not(.has-tabs) .ma-header-inner::after { content: ""; position: absolute; left: 16px; right: 16px; bottom: 0; border-bottom: 1px solid var(--border); }
   .ma-brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
   .ma-mark { flex: 0 0 auto; width: 34px; height: 34px; border-radius: 8px; object-fit: cover; }
   .ma-brand-text { min-width: 0; line-height: 1.15; }
@@ -24,19 +26,22 @@ const CSS = `
   .ma-subtitle { display: block; margin-top: 1px; font-size: 12px; color: var(--muted);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
   .rf-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  .rf-tabs { width: min(100%, 760px); box-sizing: border-box; margin-inline: auto; padding: 14px 16px 9px; }
+  .rf-tabs { width: min(100%, 760px); box-sizing: border-box; margin-inline: auto; padding: 0 16px; }
   .rf-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
   .rf-scroll::-webkit-scrollbar { display: none; }
-  .rf-content { max-width: 760px; margin-inline: auto; padding: 12px 16px 48px; }
+  .rf-content { max-width: 760px; margin-inline: auto; padding: 20px 16px 48px; }
   .rf-intro { margin: 0 0 18px; }
   .rf-intro h2 { margin: 0 0 5px; font-size: 20px; font-weight: 680; letter-spacing: -.02em; }
   .rf-intro p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
-  .ma-seg { display: flex; gap: 2px; height: 44px; background: var(--surface);
-    border-radius: 10px; box-shadow: inset 0 0 0 1px var(--border); }
-  .ma-seg-btn { flex: 1; min-width: 0; box-sizing: border-box; min-height: 44px; padding: 6px 4px; border: 0; border-radius: 7px;
-    background: transparent; color: var(--muted); font-family: var(--font); font-size: 13px; font-weight: 650; cursor: pointer; }
-  .ma-seg-btn:hover { color: var(--text); }
-  .ma-seg-btn.is-active { background: var(--sel-fill, var(--surface-2)); color: var(--text); }
+  /* Text tabs like News: the selected one is underlined on the hairline at a constant weight. */
+  .ma-tabs { position: relative; display: flex; gap: 6px; margin-inline: -8px; }
+  .ma-tabs::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; border-bottom: 1px solid var(--border); }
+  .ma-tab { position: relative; min-height: 44px; padding: 0 8px; border: 0; background: transparent; color: var(--muted);
+    font: 600 14px var(--font); cursor: pointer; transition: color .15s; touch-action: manipulation; }
+  .ma-tab::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; z-index: 1; height: 2px; border-radius: 2px 2px 0 0; }
+  @media (hover: hover) { .ma-tab:hover { color: var(--text); } }
+  .ma-tab.is-active { color: var(--text); }
+  .ma-tab.is-active::after { background: var(--text); }
   .ma-card { box-sizing: border-box; display: flex; align-items: center; gap: 14px; width: 100%; min-height: 44px; padding: 15px 16px;
     text-align: left; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px;
     font-family: var(--font); transition: border-color .16s ease, transform .12s ease; }
@@ -70,31 +75,37 @@ const CSS = `
   .ma-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 8px;
     min-height: 50dvh; max-width: 440px; margin: 0 auto; padding: 32px 24px; color: var(--muted); }
   .ma-empty-mark { width: 64px; height: 64px; margin-bottom: 10px; border-radius: 18px; display: flex; align-items: center; justify-content: center;
-    color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent);
-    border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border)); font-size: 30px; }
+    color: var(--text); background: var(--surface-2, var(--surface)); font-size: 30px; }
   .ma-empty-title { font-size: 17px; font-weight: 700; color: var(--text); letter-spacing: -0.01em; }
   .ma-empty-text { margin: 0; font-size: 14px; line-height: 1.6; }
-  /* Q&A-inspired text actions: neutral Commit and quiet supporting actions. */
-  .ma-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    min-width: var(--card-action-min-width, 104px); min-height: var(--card-action-height, 36px);
-    padding: 4px var(--card-action-pad, 16px); border-radius: var(--card-action-radius, 9px);
-    border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+  /* Text actions match the question block's Submit: 36px drawn, with a 44px touch area. */
+  .ma-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: var(--card-action-height, 36px);
+    padding: 0 var(--card-action-pad, 16px); border-radius: var(--card-action-radius, 9px);
+    border: 1px solid var(--border); background: transparent; color: var(--text);
     font: 600 var(--card-action-font, 14px)/1.2 var(--font); cursor: pointer;
     transition: background .15s, opacity .15s; touch-action: manipulation; }
-  .ma-btn svg { font-size: 18px; }
+  .ma-btn svg { font-size: 16px; }
   .ma-btn:not(:disabled):active { opacity: .8; }
   .ma-btn:disabled { color: var(--muted); opacity: .6; cursor: default; }
-  .ma-btn-ghost { min-width: 0; padding-inline: 12px; background: transparent;
+  /* The screen's one main action: neutral fill, bold label, faint edge (still distinct on --surface-2). */
+  .ma-btn-primary { background: var(--btn-fill, var(--surface-2)); border-color: var(--btn-edge, color-mix(in srgb, var(--text) 12%, transparent)); }
+  .ma-btn-ghost { padding-inline: 12px; background: transparent;
     border-color: transparent; color: var(--muted); font-weight: 500; }
   @media (hover: hover) {
-    .ma-btn:not(:disabled):hover { background: color-mix(in srgb, var(--text) 12%, var(--surface-2)); }
-    .ma-btn.ma-btn-ghost:not(:disabled):hover { background: var(--hover-wash, var(--surface)); color: var(--text); }
+    .ma-btn:not(:disabled):hover { background: var(--hover-wash, color-mix(in srgb, var(--text) 6%, transparent)); }
+    .ma-btn.ma-btn-primary:not(:disabled):hover { background: var(--btn-fill-hover, color-mix(in srgb, var(--surface-2) 88%, var(--text))); }
+    .ma-btn.ma-btn-ghost:not(:disabled):hover { color: var(--text); }
   }
-  @media (any-pointer: coarse) { .ma-btn { min-height: max(44px, var(--card-action-height, 36px)); } }
+  @media (any-pointer: coarse) { .ma-btn::after { content: ""; position: absolute; inset: -5px 0; } }
   @media (prefers-reduced-motion: reduce) { .ma-btn { transition: none; } }
-  .ma-btn:focus-visible, .ma-card:focus-visible, .ma-seg-btn:focus-visible, .ma-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .ma-input { box-sizing: border-box; width: 100%; min-height: 44px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
-    background: var(--surface); color: var(--text); font: 15px var(--font); }
+  .ma-btn:focus-visible, .ma-card:focus-visible, .ma-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .ma-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: 8px; }
+  /* A picker is as wide as its content; its label row carries the 44px touch height. */
+  .ma-input { box-sizing: border-box; width: auto; max-width: 100%; height: 36px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--border);
+    background: var(--surface); color: var(--text); font: 14px var(--font); }
+  @media (any-pointer: coarse) { .ma-input { font-size: 16px; } } /* stops iOS zooming in on focus */
+  .ma-input:focus { border-color: var(--focus-edge, color-mix(in srgb, var(--text) 40%, var(--border))); }
   .rf-back { margin: 0 0 8px -10px; }
   .rf-report { font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
   .rf-report h1 { font-size: 20px; letter-spacing: -0.01em; margin: 4px 0 12px; }
@@ -104,11 +115,11 @@ const CSS = `
   .rf-report code { font-size: 13px; }
   .rf-chat { margin-top: 22px; height: 70vh; min-height: 420px; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); }
   .rf-form { display: flex; flex-direction: column; gap: 20px; }
-  .rf-schedule-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 12px; }
   .rf-form-section { border-top: 1px solid var(--border); padding-top: 15px; }
   .rf-form-section h3 { margin: 0 0 6px; font-size: 15px; font-weight: 680; }
   .rf-form-section > p { margin: 0 0 12px; }
-  .rf-label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 650; }
+  .rf-label { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; font-size: 14px; font-weight: 600; }
+  .rf-label > .ma-input { flex: 0 1 auto; min-width: 0; }
   .rf-hint { font-size: 13px; font-weight: 400; color: var(--muted); line-height: 1.5; }
   .rf-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
   .rf-status { font-size: 13px; color: var(--muted); }
@@ -289,9 +300,9 @@ function statusLine({ runs, rows, schedule }) {
   return parts.map((part, i) => <span key={i}>{i ? ' · ' : ''}{part}</span>)
 }
 
-function Header({ appId, status }) {
+function Header({ appId, status, hasTabs }) {
   return (
-    <header className="ma-header">
+    <header className={`ma-header${hasTabs ? ' has-tabs' : ''}`}>
       <div className="ma-header-inner">
         <div className="ma-brand">
           <img className="ma-mark" src={`/api/apps/${appId}/icon?size=64`} alt="" aria-hidden="true" />
@@ -543,7 +554,7 @@ function Settings({ appId, token, schedule, pendingCount, running, onChange }) {
       <section className="rf-form-section" aria-labelledby="rf-schedule-heading">
         <h3 id="rf-schedule-heading">Weekly schedule</h3>
         <p className="rf-hint">Reflection skips weeks with nothing new to review.</p>
-        <div className="rf-schedule-fields">
+        <div>
           <label className="rf-label">
             Run day
             <select className="ma-input" value={day} onChange={(e) => setDay(Number(e.target.value))}>
@@ -551,19 +562,19 @@ function Settings({ appId, token, schedule, pendingCount, running, onChange }) {
             </select>
           </label>
           <label className="rf-label">
-            Run time
+            <span>Run time <span className="rf-hint">{timezone}</span></span>
             <input className="ma-input" type="time" value={time} onChange={(e) => setTime(e.target.value)} />
-            <span className="rf-hint">{timezone}</span>
           </label>
         </div>
       </section>
       <section className="rf-form-section" aria-labelledby="rf-agent-heading">
         <h3 id="rf-agent-heading">Background agent</h3>
+        <p className="rf-hint">Automatic follows the background-agent order in Möbius Settings.</p>
         <label className="rf-label">
-          <span className="rf-hint">Automatic follows the background-agent order in Möbius Settings.</span>
-          <select className="ma-input" value={agent} aria-label="Background agent"
+          Agent
+          <select className="ma-input" value={agent}
             disabled={agentStatus !== 'ready'} onChange={(e) => setAgent(e.target.value)}>
-            <option value="">Automatic (your background agents)</option>
+            <option value="">Automatic</option>
             {agent && !models.some(group => group.models.some(model => `${group.provider}:${model.id}` === agent))
               && <option value={agent}>{agent.slice(agent.indexOf(':') + 1) || agent.split(':')[0]} (saved choice)</option>}
             {models.map((group) => (
@@ -580,7 +591,7 @@ function Settings({ appId, token, schedule, pendingCount, running, onChange }) {
         </div>}
       </section>
       <div className="rf-row">
-        <button type="button" className="ma-btn" onClick={save} disabled={busy || agentStatus !== 'ready'}>Save settings</button>
+        <button type="button" className="ma-btn ma-btn-primary" onClick={save} disabled={busy || agentStatus !== 'ready'}>Save settings</button>
         <button type="button" className="ma-btn" onClick={runNow} disabled={busy || running || !pendingCount}>
           <Play /> {running ? 'Running' : `Run now${pendingCount ? ` (${pendingCount} waiting)` : ''}`}
         </button>
@@ -678,16 +689,16 @@ export default function App({ appId, token }) {
   return (
     <div className="ma-root">
       <style>{CSS}</style>
-      <Header appId={appId} status={data && statusLine(data)} />
+      <Header appId={appId} status={data && statusLine(data)} hasTabs={Boolean(data && !open)} />
       <main className="rf-page">
         {data && !open && (
           <div className="rf-tabs">
-            <div className="ma-seg" role="tablist" aria-label="View">
+            <div className="ma-tabs" role="tablist" aria-label="View">
               {TABS.map(([id, label], index) => (
                 <button key={id} type="button" role="tab" id={`rf-tab-${id}`} aria-controls="rf-panel"
                   ref={node => { tabs.current[id] = node }}
                   tabIndex={tab === id ? 0 : -1} aria-selected={tab === id}
-                  className={`ma-seg-btn${tab === id ? ' is-active' : ''}`}
+                  className={`ma-tab${tab === id ? ' is-active' : ''}`}
                   onKeyDown={event => tabKey(event, index)} onClick={() => pickTab(id)}>
                   {label}
                 </button>
