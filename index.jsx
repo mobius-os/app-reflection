@@ -15,8 +15,10 @@ const CSS = `
     background: var(--bg); color: var(--text); font-family: var(--font); -webkit-font-smoothing: antialiased; }
   /* One centered 760px column, header included, like Skills and Integrations. */
   .ma-header { flex: 0 0 auto; background: var(--bg); }
-  .ma-header-inner { max-width: 760px; margin-inline: auto; display: flex; align-items: center; gap: 12px; min-height: 48px;
-    padding: max(12px, env(safe-area-inset-top)) 16px 12px; border-bottom: 1px solid var(--border); }
+  .ma-header-inner { position: relative; max-width: 760px; margin-inline: auto; display: flex; align-items: center; gap: 12px; min-height: 48px;
+    padding: max(12px, env(safe-area-inset-top)) 16px 12px; }
+  /* Hairline divider inset to the content column's 16px edge, not edge to edge. */
+  .ma-header-inner::after { content: ""; position: absolute; left: 16px; right: 16px; bottom: 0; border-bottom: 1px solid var(--border); }
   .ma-brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
   .ma-mark { flex: 0 0 auto; width: 34px; height: 34px; border-radius: 8px; object-fit: cover; }
   .ma-brand-text { min-width: 0; line-height: 1.15; }
@@ -35,7 +37,7 @@ const CSS = `
     border-radius: 10px; box-shadow: inset 0 0 0 1px var(--border); }
   .ma-seg-btn { flex: 1; min-width: 0; box-sizing: border-box; min-height: 44px; padding: 6px 4px; border: 0; border-radius: 7px;
     background: transparent; color: var(--muted); font-family: var(--font); font-size: 13px; font-weight: 650; cursor: pointer; }
-  .ma-seg-btn:hover { color: var(--text); }
+  @media (hover: hover) { .ma-seg-btn:hover { color: var(--text); } }
   .ma-seg-btn.is-active { background: var(--sel-fill, var(--surface-2)); color: var(--text); }
   .ma-card { box-sizing: border-box; display: flex; align-items: center; gap: 14px; width: 100%; min-height: 44px; padding: 15px 16px;
     text-align: left; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px;
@@ -70,8 +72,7 @@ const CSS = `
   .ma-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 8px;
     min-height: 50dvh; max-width: 440px; margin: 0 auto; padding: 32px 24px; color: var(--muted); }
   .ma-empty-mark { width: 64px; height: 64px; margin-bottom: 10px; border-radius: 18px; display: flex; align-items: center; justify-content: center;
-    color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent);
-    border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border)); font-size: 30px; }
+    color: var(--text); background: var(--surface-2, var(--surface)); font-size: 30px; }
   .ma-empty-title { font-size: 17px; font-weight: 700; color: var(--text); letter-spacing: -0.01em; }
   .ma-empty-text { margin: 0; font-size: 14px; line-height: 1.6; }
   /* Q&A-inspired text actions: neutral Commit and quiet supporting actions. */
@@ -84,10 +85,14 @@ const CSS = `
   .ma-btn svg { font-size: 18px; }
   .ma-btn:not(:disabled):active { opacity: .8; }
   .ma-btn:disabled { color: var(--muted); opacity: .6; cursor: default; }
+  /* The screen's one main action: neutral fill, bold label, faint edge (still distinct on --surface-2). */
+  .ma-btn-primary { background: var(--btn-fill, var(--surface-2)); border-color: transparent; font-weight: 700;
+    box-shadow: inset 0 0 0 1px var(--btn-edge, color-mix(in srgb, var(--text) 12%, transparent)); }
   .ma-btn-ghost { min-width: 0; padding-inline: 12px; background: transparent;
     border-color: transparent; color: var(--muted); font-weight: 500; }
   @media (hover: hover) {
     .ma-btn:not(:disabled):hover { background: color-mix(in srgb, var(--text) 12%, var(--surface-2)); }
+    .ma-btn.ma-btn-primary:not(:disabled):hover { background: var(--btn-fill-hover, color-mix(in srgb, var(--surface-2) 88%, var(--text))); }
     .ma-btn.ma-btn-ghost:not(:disabled):hover { background: var(--hover-wash, var(--surface)); color: var(--text); }
   }
   @media (any-pointer: coarse) { .ma-btn { min-height: max(44px, var(--card-action-height, 36px)); } }
@@ -95,6 +100,7 @@ const CSS = `
   .ma-btn:focus-visible, .ma-card:focus-visible, .ma-seg-btn:focus-visible, .ma-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .ma-input { box-sizing: border-box; width: 100%; min-height: 44px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
     background: var(--surface); color: var(--text); font: 15px var(--font); }
+  .ma-input:focus { border-color: var(--focus-edge, color-mix(in srgb, var(--text) 40%, var(--border))); }
   .rf-back { margin: 0 0 8px -10px; }
   .rf-report { font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
   .rf-report h1 { font-size: 20px; letter-spacing: -0.01em; margin: 4px 0 12px; }
@@ -580,7 +586,7 @@ function Settings({ appId, token, schedule, pendingCount, running, onChange }) {
         </div>}
       </section>
       <div className="rf-row">
-        <button type="button" className="ma-btn" onClick={save} disabled={busy || agentStatus !== 'ready'}>Save settings</button>
+        <button type="button" className="ma-btn ma-btn-primary" onClick={save} disabled={busy || agentStatus !== 'ready'}>Save settings</button>
         <button type="button" className="ma-btn" onClick={runNow} disabled={busy || running || !pendingCount}>
           <Play /> {running ? 'Running' : `Run now${pendingCount ? ` (${pendingCount} waiting)` : ''}`}
         </button>
