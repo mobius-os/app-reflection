@@ -52,6 +52,9 @@ const CSS = `
   .rf-setting .m-field__label { flex: none; }
   .rf-setting .m-field__hint { display: inline; }
   .rf-setting .m-input, .rf-setting .m-select { flex: 0 1 auto; width: auto; min-width: 0; min-height: var(--m-control-md, 36px); padding-block: 6px; }
+  /* A long time zone wraps under "Run time"; the time itself always shows. */
+  .rf-setting .m-field__label:has(.m-field__hint) { flex: 0 1 auto; }
+  .rf-setting .m-input { flex: none; }
   .rf-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .rf-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 -4px -14px; }
   .rf-report { font-size: var(--m-text-read, 15px); line-height: 1.6; overflow-wrap: anywhere; }
@@ -61,6 +64,7 @@ const CSS = `
   .rf-report ul, .rf-report ol { padding-left: 22px; }
   .rf-report li { margin: 4px 0; }
   .rf-report code { font-size: 13px; }
+  .rf-report pre { overflow-x: auto; margin: 0 0 12px; }
   .rf-chat { margin-top: 22px; height: 70vh; min-height: 420px; border-radius: var(--m-radius-card, 12px); overflow: hidden; border: 1px solid var(--border); }
 `
 
