@@ -18,6 +18,11 @@ import sys
 import uuid
 
 MAX_FRICTION_CHARS = 4000
+# The last line of a logged call is its activity receipt: the chat's row for
+# the call reads this label (manifest `agent_activities`).
+LOGGED = "Logged. Carry on with the task.\nMOBIUS_APP_ACTIVITY_V1:" + json.dumps(
+  {"activity_id": "log-friction", "status": "succeeded", "label": "Noted friction for Reflection"},
+)
 
 
 def friction_log() -> Path:
@@ -46,7 +51,7 @@ def log_friction(arguments: dict, call: dict) -> dict:
   with path.open("a", encoding="utf-8") as handle:
     fcntl.flock(handle, fcntl.LOCK_EX)
     handle.write(line)
-  return {"status": 200, "body": "Logged. Carry on with the task."}
+  return {"status": 200, "body": LOGGED}
 
 
 def dispatch(request: dict) -> dict:
