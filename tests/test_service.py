@@ -80,3 +80,17 @@ def test_the_manifest_declares_exactly_the_served_tool():
   assert [tool["name"] for tool in manifest["tools"]] == ["log_friction"]
   assert manifest["service"] == {"entry": "service.py"}
   assert "service.py" in manifest["source_files"]
+
+
+def test_a_logged_call_ends_with_the_activity_receipt_its_row_reads(storage):
+  body = service.dispatch(_request({"friction": "slow tool"}))["body"]
+
+  first, receipt = body.split("\n")
+  assert first == "Logged. Carry on with the task."
+  prefix = "MOBIUS_APP_ACTIVITY_V1:"
+  assert receipt.startswith(prefix)
+  assert json.loads(receipt[len(prefix):]) == {
+    "activity_id": "log-friction", "status": "succeeded", "label": "Noted friction for Reflection",
+  }
+  manifest = json.loads((Path(__file__).resolve().parents[1] / "mobius.json").read_text())
+  assert manifest["agent_activities"]["log-friction"]["tool"] == "log_friction"
