@@ -57,6 +57,8 @@ const CSS = `
   .rf-setting .m-input { flex: none; }
   .rf-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .rf-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 -4px -14px; }
+  /* These reach the edge of the scroll area, which would cut a ring drawn outside them. */
+  .rf-actions .m-btn:focus-visible, .m-app__body > .m-container:focus-visible { outline-offset: -2px; }
   .rf-report { font-size: var(--m-text-read, 15px); line-height: 1.6; overflow-wrap: anywhere; }
   .rf-report h1 { font-size: 20px; letter-spacing: -0.01em; margin: 4px 0 12px; }
   .rf-report h2 { font-size: 16px; margin: 22px 0 8px; }
