@@ -30,7 +30,8 @@
       "react",
       "marked",
       "dompurify",
-      "@openai/apps-sdk-ui/components/Icon"
+      "@openai/apps-sdk-ui/components/Icon",
+      "@mobius/ui"
     ],
     "esm_deps": []
   },
